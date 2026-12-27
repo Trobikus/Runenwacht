@@ -155,7 +155,8 @@ func _control(delta: float) -> void:
 		if Input.is_action_just_pressed("dodge") and _dodge_timer <= 0.0:
 			_dodge_timer = DODGE_COOLDOWN
 			_dodge_dir = dir.normalized() if dir.length() > 0.1 else -model.basis.z
-		if Input.is_action_pressed("attack") and _attack_timer <= 0.0:
+		if Input.is_action_pressed("attack") and _attack_timer <= 0.0 \
+				and get_viewport().gui_get_hovered_control() == null:
 			attack(aim_direction())
 		for i in 4:
 			if Input.is_action_pressed("skill%d" % (i + 1)) or (i == 0 and Input.is_action_pressed("spell")):

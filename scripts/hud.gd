@@ -10,11 +10,14 @@ const HINTS := {
 
 var world: World
 var _overlay: Control
+var _portrait: TextureRect
+var _portrait_frame: Panel
+var _name: Label
+var _points: Label
 var _hp: ProgressBar
 var _mana: ProgressBar
-var _xp: ProgressBar
-var _stats: Label
-var _objective: Label
+var _zone: Label
+var _log: RichTextLabel
 var _toast: Label
 var _toast_time := 0.0
 var _hint: Label
@@ -25,6 +28,7 @@ var _menu: PanelContainer
 var _inventory: InventoryPanel
 var _talents: TalentPanel
 var _actions: ActionBar
+var _icons: ItemIcons
 
 
 func setup(for_world: World) -> void:
@@ -34,36 +38,28 @@ func setup(for_world: World) -> void:
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay.draw.connect(_draw_overlay)
 	add_child(_overlay)
+	_build_status()
+	_build_map()
+	_build_log()
 
-	var bars := VBoxContainer.new()
-	bars.position = Vector2(20, 16)
-	bars.custom_minimum_size.x = 260
-	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bars)
-	_stats = _label(bars, 18)
-	_hp = _bar(bars, Color(0.8, 0.22, 0.22), 20)
-	_mana = _bar(bars, Color(0.25, 0.45, 0.9), 14)
-	_xp = _bar(bars, Color(0.85, 0.7, 0.25), 8)
+	var quests := QuestLog.new()
+	quests.world = world
+	quests.position = Vector2(14, 122)
+	add_child(quests)
 
-	_objective = _anchored(Control.PRESET_CENTER_TOP, Vector2(-300, 16), 20)
-	_toast = _anchored(Control.PRESET_CENTER_TOP, Vector2(-300, 90), 26)
+	_toast = _anchored(Control.PRESET_CENTER_TOP, Vector2(-300, 70), 26)
 	_toast.add_theme_color_override("font_color", Color(1, 0.88, 0.5))
-	_hint = _anchored(Control.PRESET_CENTER_BOTTOM, Vector2(-300, -240), 22)
-	var keys := _anchored(Control.PRESET_CENTER_BOTTOM, Vector2(-300, -34), 14)
-	keys.text = "WASD Laufen · Linksklick Angriff · 1–4 Fähigkeiten · Leertaste Rolle · Q Trank · E Aktion · I Inventar · K Talente · Esc Menü"
-	keys.modulate.a = 0.65
-	var info := _anchored(Control.PRESET_TOP_RIGHT, Vector2(-620, 16), 14)
-	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	info.text = world.session_info
+	_hint = _anchored(Control.PRESET_CENTER_BOTTOM, Vector2(-300, -170), 22)
 
 	_dialog = PanelContainer.new()
 	_dialog.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_dialog.position = Vector2(-320, -210)
-	_dialog.custom_minimum_size = Vector2(640, 90)
+	_dialog.position = Vector2(-300, -232)
+	_dialog.custom_minimum_size = Vector2(600, 90)
+	_dialog.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_dialog.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialog.visible = false
 	add_child(_dialog)
-	_dialog_text = _label(_dialog, 18)
+	_dialog_text = _label(_dialog, 17)
 	_dialog_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	_actions = ActionBar.new()
@@ -74,7 +70,103 @@ func setup(for_world: World) -> void:
 	_inventory = InventoryPanel.new()
 	_inventory.close_requested.connect(_set_inventory.bind(false))
 	add_child(_inventory)
+	_build_menu()
 
+
+func _build_status() -> void:
+	_portrait_frame = Panel.new()
+	_portrait_frame.position = Vector2(14, 12)
+	_portrait_frame.size = Vector2(92, 92)
+	_portrait_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ring := Style.box(Color(0.16, 0.1, 0.24, 0.95), Style.GOLD)
+	ring.set_corner_radius_all(46)
+	ring.set_border_width_all(4)
+	_portrait_frame.add_theme_stylebox_override("panel", ring)
+	add_child(_portrait_frame)
+	_portrait = TextureRect.new()
+	_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_portrait.position = Vector2(8, 8)
+	_portrait.size = Vector2(76, 76)
+	_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait_frame.add_child(_portrait)
+	_icons = ItemIcons.new()
+	add_child(_icons)
+	_name = _label(self, 17)
+	_name.position = Vector2(114, 12)
+	_hp = _bar(Vector2(112, 40), Color(0.8, 0.14, 0.2))
+	_mana = _bar(Vector2(112, 66), Color(0.14, 0.42, 0.9))
+	_points = _label(self, 13)
+	_points.position = Vector2(116, 90)
+	_points.add_theme_color_override("font_color", Color(1, 0.85, 0.45))
+
+
+func _build_map() -> void:
+	var map := Minimap.new()
+	map.world = world
+	map.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	map.offset_left = -158.0
+	map.offset_right = -14.0
+	map.offset_top = 10.0
+	map.offset_bottom = 154.0
+	add_child(map)
+	var plate := PanelContainer.new()
+	plate.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	plate.offset_left = -368.0
+	plate.offset_right = -166.0
+	plate.offset_top = 24.0
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(plate)
+	var lines := VBoxContainer.new()
+	plate.add_child(lines)
+	_label(lines, 18).text = "Runenwacht"
+	_zone = _label(lines, 14)
+	if not world.session_info.is_empty():
+		var info := _label(lines, 11)
+		info.text = world.session_info
+		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info.custom_minimum_size.x = 176
+
+	var buttons := VBoxContainer.new()
+	buttons.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	buttons.offset_left = -164.0
+	buttons.offset_right = -14.0
+	buttons.offset_top = 170.0
+	buttons.add_theme_constant_override("separation", 6)
+	add_child(buttons)
+	for entry: Array in [["Inventar [I]", func() -> void: _set_inventory(not _inventory.visible)],
+			["Talente [K]", func() -> void: _set_talents(not _talents.visible)], ["System [Esc]", _toggle_menu]]:
+		var button := Button.new()
+		button.text = entry[0]
+		button.focus_mode = Control.FOCUS_NONE
+		button.custom_minimum_size.y = 40
+		button.pressed.connect(entry[1])
+		buttons.add_child(button)
+
+
+func _build_log() -> void:
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	panel.offset_left = 12.0
+	panel.offset_right = 342.0
+	panel.offset_top = -126.0
+	panel.offset_bottom = -10.0
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(panel)
+	_log = RichTextLabel.new()
+	_log.scroll_following = true
+	_log.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_log.add_theme_font_size_override("normal_font_size", 13)
+	panel.add_child(_log)
+	_write("Willkommen in Runenwacht!", Color(1, 0.82, 0.35))
+
+
+func _write(text: String, color := Style.TEXT) -> void:
+	_log.push_color(color)
+	_log.add_text(text + "\n")
+	_log.pop()
+
+
+func _build_menu() -> void:
 	_menu = PanelContainer.new()
 	_menu.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_menu.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -84,6 +176,9 @@ func setup(for_world: World) -> void:
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = 260
 	_menu.add_child(box)
+	var keys := _label(box, 14)
+	keys.text = "WASD Laufen\nLinksklick Angriff\n1–4 Fähigkeiten\nLeertaste Rolle\nQ Trank · E Aktion\nI Inventar · K Talente"
+	box.add_child(HSeparator.new())
 	var resume := Button.new()
 	resume.text = "Weiterspielen"
 	resume.pressed.connect(_toggle_menu)
@@ -99,11 +194,13 @@ func blocks_input() -> bool:
 
 
 func toast(text: String) -> void:
+	_write(text)
 	_toast.text = text
 	_toast_time = 4.0
 
 
 func dialog(speaker: String, text: String) -> void:
+	_write("%s: %s" % [speaker, text], Color(0.8, 0.65, 1.0))
 	_dialog_text.text = "%s: %s" % [speaker, text]
 	_dialog.visible = true
 	_dialog_time = 4.0 + text.length() * 0.045
@@ -155,20 +252,23 @@ func _process(delta: float) -> void:
 	_dialog_time -= delta
 	if _dialog_time <= 0.0:
 		_dialog.visible = false
-	_objective.text = world.objective()
 	var player := world.local_player()
 	if player != null:
-		_stats.text = "%s · Stufe %d · Tränke: %d" % [player.display_name, player.level, player.potions]
+		_name.text = "Lv. %d   %s" % [player.level, player.display_name]
 		_set_bar(_hp, player.hp, player.max_hp())
 		_set_bar(_mana, player.mana, player.max_mana())
-		_set_bar(_xp, player.xp, player.xp_needed())
+		var points := player.free_points()
+		_points.text = "K: %d Talentpunkte frei" % points if points > 0 else ""
+		var head := AtlasTexture.new()
+		head.atlas = _icons.doll(player.gear, Player.COLORS[0 if player.peer_id == 1 else 1])
+		head.region = Rect2(52, 58, 160, 160)
+		_portrait.texture = head
+		_zone.text = world.zone_name(player.position)
 		_hint.text = "Du bist am Boden …" if player.downed else str(HINTS.get(world.interaction_for(player), ""))
 		_hint.visible = not _dialog.visible
 		_inventory.refresh(player)
 		_talents.refresh(player)
 		_actions.player = player
-		if player.free_points() > 0:
-			_stats.text += " · K: %d Talentpunkte" % player.free_points()
 	_overlay.queue_redraw()
 
 
@@ -236,19 +336,24 @@ func _anchored(preset: Control.LayoutPreset, offset: Vector2, size: int) -> Labe
 	return label
 
 
-func _bar(parent: Node, color: Color, height: float) -> ProgressBar:
+func _bar(at: Vector2, color: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
-	bar.custom_minimum_size.y = height
+	bar.position = at
+	bar.size = Vector2(240, 21)
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = color
-	fill.set_corner_radius_all(3)
+	var fill := Style.box(color, Color.TRANSPARENT, 0)
 	bar.add_theme_stylebox_override("fill", fill)
-	parent.add_child(bar)
+	bar.add_theme_stylebox_override("background", Style.box(Color(0.07, 0.04, 0.1, 0.92), Style.GOLD_DIM, 0))
+	add_child(bar)
+	var text := _label(bar, 13)
+	text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	return bar
 
 
 func _set_bar(bar: ProgressBar, value: float, maximum: float) -> void:
 	bar.max_value = maximum
 	bar.value = value
+	(bar.get_child(0) as Label).text = "%d / %d" % [ceili(value), ceili(maximum)]

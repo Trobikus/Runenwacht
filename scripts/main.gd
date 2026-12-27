@@ -19,6 +19,7 @@ func _ready() -> void:
 	# Rest eines früheren Updates.
 	if OS.has_feature("template"):
 		DirAccess.remove_absolute(OS.get_executable_path() + ".old")
+	ThemeDB.get_default_theme().merge_with(Style.theme())
 	discovery = LanDiscovery.new()
 	add_child(discovery)
 	menu = MainMenu.new()
