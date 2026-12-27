@@ -1,0 +1,143 @@
+class_name MainMenu
+extends CanvasLayer
+
+signal solo_pressed
+signal host_pressed
+signal join_pressed(address: String)
+signal cancel_pressed
+
+var _name_edit: LineEdit
+var _ip_edit: LineEdit
+var _status: Label
+var _games: VBoxContainer
+var _search_label: Label
+var _buttons: Array[Button] = []
+var _cancel: Button
+var _reset: Button
+var _found := {}
+
+
+func _ready() -> void:
+	layer = 10
+	var back := ColorRect.new()
+	back.color = Color(0.07, 0.1, 0.12)
+	back.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(back)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size.x = 420
+	box.add_theme_constant_override("separation", 10)
+	center.add_child(box)
+
+	var title := _label(box, "Runenwacht", 52)
+	title.add_theme_color_override("font_color", Color(0.95, 0.8, 0.45))
+	_label(box, "Ein kleines Abenteuer für einen oder zwei", 16)
+	box.add_child(HSeparator.new())
+
+	_name_edit = LineEdit.new()
+	_name_edit.placeholder_text = "Dein Name"
+	_name_edit.max_length = 16
+	_name_edit.text = str(SaveGame.read("character").get("name", ""))
+	box.add_child(_name_edit)
+
+	_button(box, "Alleine spielen", solo_pressed.emit)
+	_button(box, "Koop-Partie öffnen", host_pressed.emit)
+	box.add_child(HSeparator.new())
+
+	_search_label = _label(box, "", 16)
+	_games = VBoxContainer.new()
+	box.add_child(_games)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	_ip_edit = LineEdit.new()
+	_ip_edit.placeholder_text = "oder IP des Hosts, z. B. 192.168.0.12"
+	_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ip_edit.text_submitted.connect(func(_t: String) -> void: _join_typed())
+	row.add_child(_ip_edit)
+	_button(row, "Beitreten", _join_typed)
+
+	_status = _label(box, "", 16)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.add_theme_color_override("font_color", Color(1, 0.7, 0.5))
+	_cancel = _button(box, "Abbrechen", cancel_pressed.emit)
+	box.add_child(HSeparator.new())
+	_reset = _button(box, "Spielstand zurücksetzen", _on_reset)
+	_button(box, "Beenden", func() -> void: get_tree().quit())
+	show_menu("")
+
+
+func player_name() -> String:
+	var text := _name_edit.text.strip_edges()
+	return text if not text.is_empty() else "Held"
+
+
+func show_menu(message: String) -> void:
+	visible = true
+	_found.clear()
+	for child in _games.get_children():
+		child.queue_free()
+	_search_label.text = "Suche Partien im LAN …"
+	_reset.text = "Spielstand zurücksetzen"
+	_cancel.visible = false
+	for b in _buttons:
+		b.disabled = false
+	show_status(message)
+
+
+func show_status(message: String) -> void:
+	_status.text = message
+
+
+func show_connecting(address: String) -> void:
+	show_status("Verbinde mit %s …" % address)
+	for b in _buttons:
+		b.disabled = true
+	_cancel.disabled = false
+	_cancel.visible = true
+
+
+func show_game(id: String, address: String, host_name: String, version: String) -> void:
+	if _found.has(id):
+		return
+	_found[id] = address
+	_search_label.text = "Gefundene Partien:"
+	var button := Button.new()
+	button.text = "%s beitreten (%s)" % [host_name, address]
+	if version != LanDiscovery.version():
+		button.text = "%s spielt Version %s, du hast %s" % [host_name, version, LanDiscovery.version()]
+		button.disabled = true
+	button.pressed.connect(join_pressed.emit.bind(address))
+	_games.add_child(button)
+
+
+func _join_typed() -> void:
+	join_pressed.emit(_ip_edit.text.strip_edges())
+
+
+func _on_reset() -> void:
+	if _reset.text.begins_with("Wirklich"):
+		SaveGame.reset()
+		_reset.text = "Spielstand zurücksetzen"
+		show_status("Charakter und Welt beginnen von vorn.")
+	else:
+		_reset.text = "Wirklich Charakter und Welt löschen?"
+
+
+func _label(parent: Node, text: String, size: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", size)
+	parent.add_child(label)
+	return label
+
+
+func _button(parent: Node, text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.pressed.connect(action)
+	parent.add_child(button)
+	_buttons.append(button)
+	return button

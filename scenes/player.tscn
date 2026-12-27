@@ -1,0 +1,64 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/player.gd" id="1"]
+
+[sub_resource type="CapsuleShape3D" id="shape"]
+radius = 0.35
+height = 1.5
+
+[sub_resource type="SceneReplicationConfig" id="motion"]
+properties/0/path = NodePath(".:sync_position")
+properties/0/spawn = true
+properties/0/replication_mode = 1
+properties/1/path = NodePath(".:sync_facing")
+properties/1/spawn = true
+properties/1/replication_mode = 1
+properties/2/path = NodePath(".:dodging")
+properties/2/spawn = true
+properties/2/replication_mode = 1
+
+[sub_resource type="SceneReplicationConfig" id="stats"]
+properties/0/path = NodePath(".:hp")
+properties/0/spawn = true
+properties/0/replication_mode = 2
+properties/1/path = NodePath(".:mana")
+properties/1/spawn = true
+properties/1/replication_mode = 2
+properties/2/path = NodePath(".:level")
+properties/2/spawn = true
+properties/2/replication_mode = 2
+properties/3/path = NodePath(".:xp")
+properties/3/spawn = true
+properties/3/replication_mode = 2
+properties/4/path = NodePath(".:potions")
+properties/4/spawn = true
+properties/4/replication_mode = 2
+properties/5/path = NodePath(".:downed")
+properties/5/spawn = true
+properties/5/replication_mode = 2
+properties/6/path = NodePath(".:gear")
+properties/6/spawn = true
+properties/6/replication_mode = 2
+properties/7/path = NodePath(".:bag")
+properties/7/spawn = true
+properties/7/replication_mode = 2
+
+[node name="Player" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 1
+motion_mode = 1
+script = ExtResource("1")
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.75, 0)
+shape = SubResource("shape")
+
+[node name="Model" type="Node3D" parent="."]
+
+[node name="MotionSync" type="MultiplayerSynchronizer" parent="."]
+replication_interval = 0.033
+replication_config = SubResource("motion")
+
+[node name="StatsSync" type="MultiplayerSynchronizer" parent="."]
+delta_interval = 0.1
+replication_config = SubResource("stats")
