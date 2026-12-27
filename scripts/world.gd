@@ -10,6 +10,7 @@ const PLAYER_SCENE := preload("res://scenes/player.tscn")
 const ENEMY_SCENE := preload("res://scenes/enemy.tscn")
 const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
 const PICKUP_SCENE := preload("res://scenes/pickup.tscn")
+const AREA_SCENE := preload("res://scenes/area.tscn")
 
 const HALF := 42.0
 const FIRE := Vector3(0, 0, 20)
@@ -40,6 +41,7 @@ const SPAWNS := [
 
 var hosting := true
 var player_name := "Held"
+var player_klass := "warrior"
 var session_info := ""
 
 var stage: int = Stage.TALK:
@@ -136,13 +138,19 @@ func register(data: Dictionary) -> void:
 
 
 func _add_player(id: int, data: Dictionary) -> void:
+	var klass := str(data.get("klass", "warrior"))
+	if not Skills.exists(klass):
+		klass = "warrior"
+	var level := clampi(int(data.get("level", 1)), 1, 50)
 	$PlayerSpawner.spawn({
 		"id": id,
 		"name": str(data.get("name", "Held")).left(16),
-		"level": clampi(int(data.get("level", 1)), 1, 50),
+		"level": level,
+		"klass": klass,
+		"talents": _valid_talents(data.get("talents"), klass, level),
 		"xp": maxi(0, int(data.get("xp", 0))),
 		"potions": clampi(int(data.get("potions", 2)), 0, Player.MAX_POTIONS),
-		"gear": _valid_gear(data.get("gear")),
+		"gear": _class_gear(_valid_gear(data.get("gear")), klass),
 		"bag": _valid_bag(data.get("bag")),
 		"pos": FIRE + Vector3(-1.5 if id == 1 else 1.5, 0, 2.0),
 	})
@@ -154,6 +162,8 @@ func _create_player(data: Dictionary) -> Node:
 	player.peer_id = data.id
 	player.display_name = data.name
 	player.level = data.level
+	player.klass = data.klass
+	player.talents = data.talents
 	player.xp = data.xp
 	player.potions = data.potions
 	player.gear = data.gear
@@ -163,6 +173,26 @@ func _create_player(data: Dictionary) -> Node:
 	player.sync_position = data.pos
 	player.world = self
 	return player
+
+
+## Talente werden je Klasse gespeichert, damit ein Wechsel nichts löscht.
+func _valid_talents(value: Variant, klass: String, level: int) -> PackedInt32Array:
+	var result := PackedInt32Array([0, 0, 0, 0])
+	var saved: Variant = value.get(klass) if value is Dictionary else null
+	var left := level - 1
+	if saved is Array:
+		for i in mini(saved.size(), 4):
+			result[i] = clampi(int(saved[i]), 0, mini(Skills.MAX_RANK, left))
+			left -= result[i]
+	return result
+
+
+## Wer noch eine Anfangswaffe trägt, bekommt die seiner Klasse.
+func _class_gear(gear: PackedStringArray, klass: String) -> PackedStringArray:
+	var starters := Skills.ORDER.map(func(id: String) -> String: return Skills.CLASSES[id].start)
+	if gear[0] in starters:
+		gear[0] = Skills.CLASSES[klass].start
+	return gear
 
 
 ## Spielstände kommen auch vom Mitspieler, deshalb wird jeder Eintrag geprüft.
@@ -190,13 +220,18 @@ func _valid_bag(value: Variant) -> PackedStringArray:
 func _character_data() -> Dictionary:
 	var data := SaveGame.read("character")
 	data["name"] = player_name
+	data["klass"] = player_klass
 	return data
 
 
 func save_character() -> void:
 	var player := local_player()
 	if player != null:
+		var stored: Variant = SaveGame.read("character").get("talents")
+		var talents: Dictionary = stored if stored is Dictionary else {}
+		talents[player.klass] = Array(player.talents)
 		SaveGame.write("character", {
+			"klass": player.klass, "talents": talents,
 			"name": player_name, "level": player.level, "xp": player.xp, "potions": player.potions,
 			"gear": Array(player.gear), "bag": Array(player.bag),
 		})
@@ -218,7 +253,7 @@ func _update_player(player: Player, delta: float) -> void:
 			player.potions = maxi(player.potions, 1)
 			player.teleport.rpc(FIRE + Vector3(randf_range(-2, 2), 0, 2))
 		return
-	player.mana = minf(player.max_mana(), player.mana + delta * 9.0)
+	player.mana = minf(player.max_mana(), player.mana + delta * (9.0 + player.bonus("regen")))
 	if player.position.distance_to(FIRE) < 5.0:
 		player.hp = minf(player.max_hp(), player.hp + delta * 12.0)
 	for i in SHARDS.size():
@@ -285,8 +320,18 @@ func _create_entity(data: Dictionary) -> Node:
 			var projectile: Projectile = PROJECTILE_SCENE.instantiate()
 			projectile.dir = data.dir
 			projectile.damage = data.damage
+			projectile.style = data.style
+			projectile.lifetime = data.lifetime
+			projectile.pierce = data.pierce
 			projectile.world = self
 			node = projectile
+		"area":
+			var area: Area = AREA_SCENE.instantiate()
+			for key: String in ["radius", "color", "damage", "delay", "ticks", "stun", "slow"]:
+				if data.has(key):
+					area.set(key, data[key])
+			area.world = self
+			node = area
 		"potion", "loot":
 			var pickup: Pickup = PICKUP_SCENE.instantiate()
 			pickup.item = data.get("item", "")

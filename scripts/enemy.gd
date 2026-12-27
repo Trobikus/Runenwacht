@@ -25,6 +25,8 @@ var hp := 1.0
 var state := State.IDLE
 
 var _timer := 0.0
+var _stun := 0.0
+var _slow := 0.0
 var _wander_target := Vector3.ZERO
 var _summoned := false
 var _dead := false
@@ -67,8 +69,20 @@ func _physics_process(delta: float) -> void:
 	_animate(delta)
 
 
+## Nur auf dem Host. Der Golem lässt sich nur halb so lange aufhalten.
+func apply_effects(stun: float, slow: float) -> void:
+	var share := 0.5 if type == "golem" else 1.0
+	_stun = maxf(_stun, stun * share)
+	_slow = maxf(_slow, slow * share)
+
+
 func _think(delta: float) -> void:
-	_timer -= delta
+	_slow -= delta
+	if _stun > 0.0:
+		_stun -= delta
+		velocity = Vector3.ZERO
+		return
+	_timer -= delta * (0.6 if _slow > 0.0 else 1.0)
 	var target := world.nearest_target(position)
 	var distance := position.distance_to(target.position) if target != null else INF
 	var move := Vector3.ZERO
@@ -101,7 +115,7 @@ func _think(delta: float) -> void:
 			if _timer <= 0.0:
 				state = State.CHASE
 	move.y = 0.0
-	velocity = move
+	velocity = move * (0.5 if _slow > 0.0 else 1.0)
 	if move.length() > 0.1:
 		model.rotation.y = lerp_angle(model.rotation.y, atan2(-move.x, -move.z), minf(1.0, delta * 8.0))
 	elif state == State.WINDUP and target != null:

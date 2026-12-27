@@ -79,6 +79,7 @@ func refresh(player: Player) -> void:
 		return
 	_player = player
 	var state := "%s|%s|%s|%d" % [player.get_instance_id(), ",".join(player.gear), ",".join(player.bag), player.level]
+	state += str(player.talents)
 	if state == _shown:
 		return
 	_shown = state

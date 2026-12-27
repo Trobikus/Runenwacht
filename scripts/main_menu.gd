@@ -8,6 +8,8 @@ signal cancel_pressed
 
 var _name_edit: LineEdit
 var _ip_edit: LineEdit
+var _class_box: OptionButton
+var _class_info: Label
 var _status: Label
 var _games: VBoxContainer
 var _search_label: Label
@@ -28,12 +30,12 @@ func _ready() -> void:
 	add_child(center)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = 420
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 7)
 	center.add_child(box)
 
-	var title := _label(box, "Runenwacht", 52)
+	var title := _label(box, "Runenwacht", 44)
 	title.add_theme_color_override("font_color", Color(0.95, 0.8, 0.45))
-	_label(box, "Ein kleines Abenteuer für einen oder zwei", 16)
+	_label(box, "Ein kleines Abenteuer für einen oder zwei · Version %s" % LanDiscovery.version(), 16)
 	box.add_child(HSeparator.new())
 
 	_name_edit = LineEdit.new()
@@ -41,6 +43,15 @@ func _ready() -> void:
 	_name_edit.max_length = 16
 	_name_edit.text = str(SaveGame.read("character").get("name", ""))
 	box.add_child(_name_edit)
+
+	_class_box = OptionButton.new()
+	for id in Skills.ORDER:
+		_class_box.add_item(Skills.CLASSES[id].name)
+	box.add_child(_class_box)
+	_class_info = _label(box, "", 14)
+	_class_box.item_selected.connect(_show_class)
+	_class_box.select(maxi(0, Skills.ORDER.find(str(SaveGame.read("character").get("klass", "warrior")))))
+	_show_class(_class_box.selected)
 
 	_button(box, "Alleine spielen", solo_pressed.emit)
 	_button(box, "Koop-Partie öffnen", host_pressed.emit)
@@ -71,6 +82,14 @@ func _ready() -> void:
 func player_name() -> String:
 	var text := _name_edit.text.strip_edges()
 	return text if not text.is_empty() else "Held"
+
+
+func player_klass() -> String:
+	return Skills.ORDER[_class_box.selected]
+
+
+func _show_class(index: int) -> void:
+	_class_info.text = Skills.CLASSES[Skills.ORDER[index]].info
 
 
 func show_menu(message: String) -> void:

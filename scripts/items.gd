@@ -16,11 +16,17 @@ const RARITY_NAMES: Array[String] = ["Gewöhnlich", "Selten", "Episch"]
 const RARITY_COLORS: Array[Color] = [Color(0.82, 0.84, 0.86), Color(0.4, 0.65, 1.0), Color(0.82, 0.45, 1.0)]
 
 const ALL := {
-	"rusty_sword": {"name": "Rostiges Schwert", "slot": "weapon", "rarity": 0, "range": 2.3, "cooldown": 0.45},
-	"iron_sword": {"name": "Eisenschwert", "slot": "weapon", "rarity": 0, "damage": 4, "range": 2.4, "cooldown": 0.45},
-	"war_axe": {"name": "Kriegsaxt", "slot": "weapon", "rarity": 1, "damage": 11, "range": 2.3, "cooldown": 0.62},
-	"rune_blade": {"name": "Runenklinge", "slot": "weapon", "rarity": 2, "damage": 10, "range": 2.8, "cooldown": 0.4},
-	"golem_hammer": {"name": "Golemhammer", "slot": "weapon", "rarity": 2, "damage": 22, "range": 2.6, "cooldown": 0.7},
+	"rusty_sword": {"name": "Rostiges Schwert", "slot": "weapon", "type": "sword", "rarity": 0, "range": 2.3, "cooldown": 0.45},
+	"iron_sword": {"name": "Eisenschwert", "slot": "weapon", "type": "sword", "rarity": 0, "damage": 4, "range": 2.4, "cooldown": 0.45},
+	"war_axe": {"name": "Kriegsaxt", "slot": "weapon", "type": "sword", "rarity": 1, "damage": 11, "range": 2.3, "cooldown": 0.62},
+	"rune_blade": {"name": "Runenklinge", "slot": "weapon", "type": "sword", "rarity": 2, "damage": 10, "range": 2.8, "cooldown": 0.4},
+	"golem_hammer": {"name": "Golemhammer", "slot": "weapon", "type": "sword", "rarity": 2, "damage": 22, "range": 2.6, "cooldown": 0.7},
+	"apprentice_staff": {"name": "Lehrlingsstab", "slot": "weapon", "type": "staff", "rarity": 0, "cooldown": 0.6},
+	"crystal_staff": {"name": "Kristallstab", "slot": "weapon", "type": "staff", "rarity": 1, "damage": 7, "mana": 20, "cooldown": 0.55},
+	"arch_staff": {"name": "Erzmagierstab", "slot": "weapon", "type": "staff", "rarity": 2, "damage": 13, "mana": 40, "cooldown": 0.5},
+	"short_bow": {"name": "Kurzbogen", "slot": "weapon", "type": "bow", "rarity": 0, "cooldown": 0.55},
+	"hunter_bow": {"name": "Jagdbogen", "slot": "weapon", "type": "bow", "rarity": 1, "damage": 6, "cooldown": 0.5},
+	"elven_bow": {"name": "Elfenbogen", "slot": "weapon", "type": "bow", "rarity": 2, "damage": 12, "cooldown": 0.4},
 	"hat": {"name": "Abenteurerhut", "slot": "helmet", "rarity": 0},
 	"leather_cap": {"name": "Lederkappe", "slot": "helmet", "rarity": 0, "hp": 10},
 	"iron_helm": {"name": "Eisenhelm", "slot": "helmet", "rarity": 1, "hp": 20, "defense": 6},
@@ -57,11 +63,11 @@ const ALL := {
 
 ## Was zufällig fallen kann, nach Seltenheit. Der Golemhammer kommt nur vom Boss.
 const POOLS := [
-	["iron_sword", "leather_cap", "leather_vest", "bone_amulet", "wood_shield", "travel_cape",
+	["iron_sword", "apprentice_staff", "short_bow", "leather_cap", "leather_vest", "bone_amulet", "wood_shield", "travel_cape",
 			"leather_pants", "leather_boots", "leather_gloves", "leather_bracers", "rope_belt", "copper_ring"],
-	["war_axe", "iron_helm", "chain_mail", "mana_stone", "iron_shield", "red_cape", "iron_greaves",
+	["war_axe", "crystal_staff", "hunter_bow", "iron_helm", "chain_mail", "mana_stone", "iron_shield", "red_cape", "iron_greaves",
 			"iron_boots", "iron_gauntlets", "champion_belt", "silver_ring"],
-	["rune_blade", "crown", "rune_armor", "golem_heart", "rune_shield", "star_cape", "rune_greaves",
+	["rune_blade", "arch_staff", "elven_bow", "crown", "rune_armor", "golem_heart", "rune_shield", "star_cape", "rune_greaves",
 			"wind_boots", "rune_bracers", "ruby_ring"],
 ]
 
@@ -95,9 +101,11 @@ static func describe(id: String) -> String:
 	for entry: Array in [["damage", "+%d Schaden"], ["hp", "+%d Leben"], ["mana", "+%d Mana"], ["defense", "%d%% Schutz"], ["speed", "+%d Tempo"]]:
 		if ALL[id].has(entry[0]):
 			parts.append(entry[1] % ALL[id][entry[0]])
+	if ALL[id].has("type"):
+		parts.insert(0, {"sword": "Nahkampf", "staff": "Zauberstab", "bow": "Bogen"}[ALL[id].type])
 	if ALL[id].has("cooldown"):
 		var cooldown: float = ALL[id].cooldown
-		parts.append("schnell" if cooldown < 0.45 else ("langsam" if cooldown > 0.5 else "normal schnell"))
+		parts.append("schnell" if cooldown < 0.45 else ("langsam" if cooldown > 0.55 else "normal schnell"))
 	return ", ".join(parts) if not parts.is_empty() else "keine Boni"
 
 
@@ -239,6 +247,21 @@ static func _weapon(parent: Node3D, id: String) -> void:
 			grip.box(Vector3(0, 0, -0.48), Vector3(0.08, 0.08, 1.04), wood.darkened(0.3))
 			grip.box(Vector3(0, 0, -1.12), Vector3(0.64, 0.4, 0.4), stone)
 			Vox.new(0.08, 1.5).box(Vector3(0, 0.24, -1.12), Vector3(0.16, 0.08, 0.16), Color(0.35, 0.85, 1.0)).place(parent)
+		"apprentice_staff", "crystal_staff", "arch_staff":
+			grip.box(Vector3(0, 0, -0.4), Vector3(0.08, 0.08, 1.2), wood if id != "arch_staff" else Color(0.3, 0.2, 0.42))
+			var gem: Color = {"apprentice_staff": Color(0.6, 0.9, 0.5), "crystal_staff": Color(0.4, 0.7, 1.0),
+					"arch_staff": Color(1.0, 0.45, 0.9)}[id]
+			Vox.new(0.08, 1.5).box(Vector3(0, 0, -1.12), Vector3(0.24, 0.24, 0.24), gem).place(parent)
+			if id != "apprentice_staff":
+				for x: float in [-0.2, 0.2]:
+					grip.box(Vector3(x, 0, -1.04), Vector3(0.08, 0.08, 0.24), gold)
+		"short_bow", "hunter_bow", "elven_bow":
+			var limb: Color = {"short_bow": wood, "hunter_bow": Color(0.6, 0.22, 0.14), "elven_bow": Color(0.85, 0.85, 0.6)}[id]
+			grip.box(Vector3(0.24, 0, -0.1), Vector3(0.08, 0.08, 0.32), limb.darkened(0.3))
+			for side: float in [-1.0, 1.0]:
+				grip.box(Vector3(0.16, 0, -0.1 + side * 0.32), Vector3(0.08, 0.08, 0.32), limb)
+				grip.box(Vector3(0.08, 0, -0.1 + side * 0.52), Vector3(0.08, 0.08, 0.16), gold if id == "elven_bow" else limb)
+			grip.box(Vector3(0, 0, -0.1), Vector3(0.04, 0.04, 1.12), Color(0.92, 0.92, 0.88))
 	grip.place(parent)
 
 

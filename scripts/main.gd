@@ -16,10 +16,15 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--profile="):
 			SaveGame.profile = arg.trim_prefix("--profile=")
+	# Rest eines früheren Updates.
+	if OS.has_feature("template"):
+		DirAccess.remove_absolute(OS.get_executable_path() + ".old")
 	discovery = LanDiscovery.new()
 	add_child(discovery)
 	menu = MainMenu.new()
 	add_child(menu)
+	if Updater.wanted():
+		add_child(Updater.new())
 	menu.solo_pressed.connect(start_solo)
 	menu.host_pressed.connect(start_host)
 	menu.join_pressed.connect(start_join)
@@ -82,6 +87,7 @@ func _enter_world(hosting: bool, info: String) -> void:
 	world = WORLD_SCENE.instantiate()
 	world.hosting = hosting
 	world.player_name = menu.player_name()
+	world.player_klass = menu.player_klass()
 	world.session_info = info
 	world.leave_requested.connect(leave.bind(""))
 	add_child(world)

@@ -6,8 +6,6 @@ const SPEED := 5.5
 const DODGE_SPEED := 13.0
 const DODGE_TIME := 0.22
 const DODGE_COOLDOWN := 0.8
-const SPELL_COOLDOWN := 0.5
-const SPELL_COST := 25.0
 const MAX_MANA := 100.0
 const MAX_POTIONS := 9
 const COLORS: Array[Color] = [Color(0.25, 0.45, 0.8), Color(0.75, 0.3, 0.3)]
@@ -34,14 +32,17 @@ var gear := PackedStringArray(Items.START_GEAR):
 		gear = value
 		_rebuild_gear()
 var bag := PackedStringArray()
+var klass := "warrior"
+var talents := PackedInt32Array([0, 0, 0, 0])
 
 # Nur auf dem Host
 var respawn_timer := 0.0
 var _server_attack_ready := 0
-var _server_spell_ready := 0
+var _server_skill_ready := [0, 0, 0, 0]
+var _guard_until := 0
 
 var _attack_timer := 0.0
-var _spell_timer := 0.0
+var _skill_ready := [0, 0, 0, 0]
 var _dodge_timer := 0.0
 var _dodge_dir := Vector3.ZERO
 var _sword: Node3D
@@ -64,10 +65,14 @@ func is_local() -> bool:
 	return peer_id == multiplayer.get_unique_id()
 
 
+## Summe aus Ausrüstung, Klasse und Talenten.
 func bonus(key: String) -> float:
-	var total := 0.0
+	var data: Dictionary = Skills.CLASSES[klass]
+	var total := float(data.get(key, 0))
 	for id in gear:
 		total += Items.stat(id, key)
+	for i in talents.size():
+		total += float(data.talents[i].get(key, 0)) * talents[i]
 	return total
 
 
@@ -79,8 +84,18 @@ func max_mana() -> float:
 	return MAX_MANA + bonus("mana")
 
 
+func weapon_type() -> String:
+	return Items.ALL[gear[0]].type
+
+
 func damage() -> float:
-	return 9.0 + level * 3.0 + bonus("damage")
+	var total := 9.0 + level * 3.0 + bonus("damage")
+	# Mit der Waffe der eigenen Klasse trifft man härter.
+	return total * 1.2 if weapon_type() == Skills.CLASSES[klass].weapon else total
+
+
+func skill_damage(factor: float) -> float:
+	return damage() * factor * (1.0 + bonus("power") / 100.0)
 
 
 func attack_range() -> float:
@@ -88,7 +103,18 @@ func attack_range() -> float:
 
 
 func attack_cooldown() -> float:
-	return Items.stat(gear[0], "cooldown")
+	return Items.stat(gear[0], "cooldown") * (1.0 - bonus("haste") / 100.0)
+
+
+func free_points() -> int:
+	var spent := 0
+	for rank in talents:
+		spent += rank
+	return level - 1 - spent
+
+
+func cooldown_left(index: int) -> float:
+	return maxf(0.0, (_skill_ready[index] - Time.get_ticks_msec()) / 1000.0)
 
 
 func xp_needed() -> int:
@@ -111,7 +137,6 @@ func _physics_process(delta: float) -> void:
 
 func _control(delta: float) -> void:
 	_attack_timer -= delta
-	_spell_timer -= delta
 	_dodge_timer -= delta
 	dodging = _dodge_timer > DODGE_COOLDOWN - DODGE_TIME
 	velocity = Vector3.ZERO
@@ -132,8 +157,9 @@ func _control(delta: float) -> void:
 			_dodge_dir = dir.normalized() if dir.length() > 0.1 else -model.basis.z
 		if Input.is_action_pressed("attack") and _attack_timer <= 0.0:
 			attack(aim_direction())
-		if Input.is_action_pressed("spell") and _spell_timer <= 0.0 and mana >= SPELL_COST:
-			cast(aim_direction())
+		for i in 4:
+			if Input.is_action_pressed("skill%d" % (i + 1)) or (i == 0 and Input.is_action_pressed("spell")):
+				use_skill(i, aim_direction(), aim_point())
 		if Input.is_action_just_pressed("potion"):
 			request_potion.rpc_id(1)
 		if Input.is_action_just_pressed("interact"):
@@ -148,19 +174,28 @@ func attack(dir: Vector3) -> void:
 	request_attack.rpc_id(1, dir)
 
 
-func cast(dir: Vector3) -> void:
-	_spell_timer = SPELL_COOLDOWN
+func use_skill(index: int, dir: Vector3, point: Vector3) -> void:
+	var skill: Dictionary = Skills.CLASSES[klass].skills[index]
+	if downed or level < skill.level or mana < skill.mana or cooldown_left(index) > 0.0:
+		return
+	_skill_ready[index] = Time.get_ticks_msec() + int(skill.cooldown * 1000.0)
 	_face(dir, 1.0)
-	request_spell.rpc_id(1, dir)
+	# Der Sturmangriff bewegt die eigene Figur, das entscheidet der Besitzer selbst.
+	if skill.id == "charge":
+		_dodge_timer = DODGE_COOLDOWN
+		_dodge_dir = dir
+	request_skill.rpc_id(1, index, dir, point)
+
+
+func aim_point() -> Vector3:
+	var mouse := get_viewport().get_mouse_position()
+	var hit: Variant = Plane(Vector3.UP, 0.0).intersects_ray(
+			world.camera.project_ray_origin(mouse), world.camera.project_ray_normal(mouse))
+	return position if hit == null else hit
 
 
 func aim_direction() -> Vector3:
-	var mouse := get_viewport().get_mouse_position()
-	var hit: Variant = Plane(Vector3.UP, 0.7).intersects_ray(
-			world.camera.project_ray_origin(mouse), world.camera.project_ray_normal(mouse))
-	if hit == null:
-		return -model.basis.z
-	var dir: Vector3 = hit - position
+	var dir := aim_point() - position
 	dir.y = 0.0
 	return dir.normalized() if dir.length() > 0.05 else -model.basis.z
 
@@ -171,8 +206,12 @@ func _face(dir: Vector3, weight: float) -> void:
 
 # --- Anfragen an den Host ---
 
+func _from_owner() -> bool:
+	return multiplayer.is_server() and multiplayer.get_remote_sender_id() == peer_id
+
+
 func _is_owner_request() -> bool:
-	return multiplayer.is_server() and multiplayer.get_remote_sender_id() == peer_id and not downed
+	return _from_owner() and not downed
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -182,22 +221,103 @@ func request_attack(dir: Vector3) -> void:
 	_server_attack_ready = Time.get_ticks_msec() + int(attack_cooldown() * 750)
 	play_swing.rpc()
 	dir = Vector3(dir.x, 0, dir.z).normalized()
-	for enemy: Enemy in get_tree().get_nodes_in_group("enemies"):
-		var to: Vector3 = enemy.position - position
-		var reach: float = attack_range() + enemy.radius()
-		if to.length() < reach and (to.length() < 0.9 or to.normalized().dot(dir) > 0.35):
-			enemy.take_damage(damage() * randf_range(0.9, 1.1), dir)
+	match weapon_type():
+		"bow":
+			_shoot("arrow", dir, damage() * 0.9, 0.7)
+		"staff":
+			_shoot("bolt", dir, damage() * 0.85, 0.65)
+		_:
+			for enemy: Enemy in get_tree().get_nodes_in_group("enemies"):
+				var to: Vector3 = enemy.position - position
+				var reach: float = attack_range() + enemy.radius()
+				if to.length() < reach and (to.length() < 0.9 or to.normalized().dot(dir) > 0.35):
+					enemy.take_damage(damage() * randf_range(0.9, 1.1), dir)
+
+
+func _shoot(style: String, dir: Vector3, amount: float, lifetime: float, pierce := false) -> void:
+	world.spawn_entity({"kind": "projectile", "style": style, "pos": position + dir * 0.6, "dir": dir,
+			"damage": amount, "lifetime": lifetime, "pierce": pierce})
+
+
+func _area(at: Vector3, radius: float, color: Color, amount: float, extra := {}) -> void:
+	var data := {"kind": "area", "pos": Vector3(at.x, 0, at.z), "radius": radius, "color": color, "damage": amount}
+	data.merge(extra)
+	world.spawn_entity(data)
 
 
 @rpc("any_peer", "call_local", "reliable")
-func request_spell(dir: Vector3) -> void:
-	if not _is_owner_request() or Time.get_ticks_msec() < _server_spell_ready \
-			or mana < SPELL_COST or not dir.is_finite():
+func request_skill(index: int, dir: Vector3, point: Vector3) -> void:
+	if not _is_owner_request() or index < 0 or index > 3 or not dir.is_finite() or not point.is_finite():
 		return
-	_server_spell_ready = Time.get_ticks_msec() + int(SPELL_COOLDOWN * 750)
-	mana -= SPELL_COST
+	var skill: Dictionary = Skills.CLASSES[klass].skills[index]
+	var now := Time.get_ticks_msec()
+	if level < skill.level or mana < skill.mana or now < _server_skill_ready[index]:
+		return
+	_server_skill_ready[index] = now + int(skill.cooldown * 750)
+	mana -= skill.mana
 	dir = Vector3(dir.x, 0, dir.z).normalized()
-	world.spawn_entity({"kind": "projectile", "pos": position + dir * 0.6, "dir": dir, "damage": damage() * 1.6})
+	point = position + (point - position).limit_length(10.0)
+	play_swing.rpc()
+	match skill.id:
+		"whirl":
+			_area(position, 3.0, Color(0.95, 0.95, 1.0), skill_damage(1.4))
+		"charge":
+			for step: float in [1.2, 2.8]:
+				_area(position + dir * step, 1.2, Color(1.0, 0.75, 0.3), skill_damage(0.8), {"stun": 1.2})
+		"quake":
+			_area(point, 3.2, Color(0.75, 0.5, 0.25), skill_damage(2.6), {"delay": 0.35, "stun": 1.5})
+		"fireball":
+			_shoot("fire", dir, skill_damage(1.7), 1.4)
+		"frost":
+			_area(position, 3.8, Color(0.55, 0.85, 1.0), skill_damage(0.9), {"slow": 4.0})
+		"meteor":
+			_area(point, 3.0, Color(1.0, 0.4, 0.1), skill_damage(3.2), {"delay": 0.9})
+		"triple":
+			for angle: float in [-0.22, 0.0, 0.22]:
+				_shoot("arrow", dir.rotated(Vector3.UP, angle), skill_damage(0.9), 0.7)
+		"pierce":
+			_shoot("arrow", dir, skill_damage(2.2), 0.9, true)
+		"rain":
+			_area(point, 3.2, Color(0.8, 0.7, 0.45), skill_damage(0.8), {"delay": 0.3, "ticks": 4})
+		"guard", "heal", "herbs":
+			_support(skill.id)
+
+
+## Wirkt auf den Zaubernden und alle Gefährten in der Nähe.
+func _support(id: String) -> void:
+	for ally: Player in get_tree().get_nodes_in_group("players"):
+		if ally.downed or ally.position.distance_to(position) > 8.0:
+			continue
+		if id == "guard":
+			ally.guard(6.0)
+			world.show_text.rpc(ally.position, "Geschützt", Color(0.6, 0.8, 1.0))
+		else:
+			var share := 0.4 if id == "heal" else 0.22
+			ally.hp = minf(ally.max_hp(), ally.hp + ally.max_hp() * share * (1.0 + bonus("healing") / 100.0))
+			world.show_text.rpc(ally.position, "+Leben", Color(0.5, 1, 0.5))
+
+
+func guard(seconds: float) -> void:
+	_guard_until = Time.get_ticks_msec() + int(seconds * 1000.0)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func request_talent(index: int) -> void:
+	# Talente darf man auch am Boden verteilen.
+	if not _from_owner() or index < 0 or index >= talents.size() or free_points() <= 0 \
+			or talents[index] >= Skills.MAX_RANK:
+		return
+	var next := talents.duplicate()
+	next[index] += 1
+	talents = next
+
+
+@rpc("any_peer", "call_local", "reliable")
+func request_talent_reset() -> void:
+	if not _from_owner():
+		return
+	talents = PackedInt32Array([0, 0, 0, 0])
+	_clamp_stats()
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -285,6 +405,8 @@ func take_damage(amount: float) -> void:
 	if downed or dodging:
 		return
 	amount *= 1.0 - minf(0.6, bonus("defense") / 100.0)
+	if Time.get_ticks_msec() < _guard_until:
+		amount *= 0.5
 	hp = maxf(0.0, hp - amount)
 	world.show_text.rpc(position, str(roundi(amount)), Color(1, 0.4, 0.35))
 	if hp <= 0.0:
