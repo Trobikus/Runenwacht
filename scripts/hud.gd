@@ -4,6 +4,8 @@ extends CanvasLayer
 const HINTS := {
 	"revive": "[E] Aufhelfen",
 	"talk": "[E] Mit Mira sprechen",
+	"tilda": "[E] Mit Wache Tilda sprechen",
+	"trade": "[E] Handeln",
 	"gate": "[E] Runentor öffnen",
 	"chest": "[E] Truhe öffnen",
 }
@@ -27,6 +29,8 @@ var _dialog_time := 0.0
 var _menu: PanelContainer
 var _inventory: InventoryPanel
 var _talents: TalentPanel
+var _shop: ShopPanel
+var _journal: JournalPanel
 var _actions: ActionBar
 var _icons: ItemIcons
 
@@ -67,6 +71,13 @@ func setup(for_world: World) -> void:
 	_talents = TalentPanel.new()
 	_talents.close_requested.connect(_set_talents.bind(false))
 	add_child(_talents)
+	_shop = ShopPanel.new()
+	_shop.close_requested.connect(_show_panel.bind(null))
+	add_child(_shop)
+	_journal = JournalPanel.new()
+	_journal.world = world
+	_journal.close_requested.connect(_show_panel.bind(null))
+	add_child(_journal)
 	_inventory = InventoryPanel.new()
 	_inventory.close_requested.connect(_set_inventory.bind(false))
 	add_child(_inventory)
@@ -134,7 +145,8 @@ func _build_map() -> void:
 	buttons.add_theme_constant_override("separation", 6)
 	add_child(buttons)
 	for entry: Array in [["Inventar [I]", func() -> void: _set_inventory(not _inventory.visible)],
-			["Talente [K]", func() -> void: _set_talents(not _talents.visible)], ["System [Esc]", _toggle_menu]]:
+			["Talente [K]", func() -> void: _set_talents(not _talents.visible)],
+			["Quests [J]", func() -> void: _toggle_journal()], ["System [Esc]", _toggle_menu]]:
 		var button := Button.new()
 		button.text = entry[0]
 		button.focus_mode = Control.FOCUS_NONE
@@ -177,7 +189,7 @@ func _build_menu() -> void:
 	box.custom_minimum_size.x = 260
 	_menu.add_child(box)
 	var keys := _label(box, 14)
-	keys.text = "WASD Laufen\nLinksklick Angriff\n1–4 Fähigkeiten\nLeertaste Rolle\nQ Trank · E Aktion\nI Inventar · K Talente"
+	keys.text = "WASD Laufen\nLinksklick Angriff\n1–4 Fähigkeiten\nLeertaste Rolle\nQ Trank · E Aktion\nI Inventar · K Talente · J Questbuch"
 	box.add_child(HSeparator.new())
 	var resume := Button.new()
 	resume.text = "Weiterspielen"
@@ -190,7 +202,7 @@ func _build_menu() -> void:
 
 
 func blocks_input() -> bool:
-	return _menu.visible or _inventory.visible or _talents.visible
+	return _menu.visible or _inventory.visible or _talents.visible or _shop.visible or _journal.visible
 
 
 func toast(text: String) -> void:
@@ -210,16 +222,22 @@ func _unhandled_input(event: InputEvent) -> void:
 	if world.local_player() == null:
 		return
 	if event.is_action_pressed("menu"):
-		if _inventory.visible:
-			_set_inventory(false)
-		elif _talents.visible:
-			_set_talents(false)
+		if _inventory.visible or _talents.visible or _shop.visible or _journal.visible:
+			_show_panel(null)
 		else:
 			_toggle_menu()
-	elif event.is_action_pressed("inventory") and not _menu.visible:
+	elif _menu.visible:
+		return
+	elif event.is_action_pressed("inventory"):
 		_set_inventory(not _inventory.visible)
-	elif event.is_action_pressed("talents") and not _menu.visible:
+	elif event.is_action_pressed("talents"):
 		_set_talents(not _talents.visible)
+	elif event.is_action_pressed("journal"):
+		_toggle_journal()
+
+
+func open_shop() -> void:
+	_show_panel(_shop)
 
 
 func _toggle_menu() -> void:
@@ -228,16 +246,21 @@ func _toggle_menu() -> void:
 
 
 func _set_talents(open: bool) -> void:
-	_talents.visible = open
-	if open:
-		_inventory.visible = false
-	_update_pause()
+	_show_panel(_talents if open else null)
 
 
 func _set_inventory(open: bool) -> void:
-	_inventory.visible = open
-	if open:
-		_talents.visible = false
+	_show_panel(_inventory if open else null)
+
+
+func _toggle_journal() -> void:
+	_show_panel(null if _journal.visible else _journal)
+
+
+## Es ist immer höchstens ein Fenster offen.
+func _show_panel(panel: Control) -> void:
+	for other: Control in [_inventory, _talents, _shop, _journal]:
+		other.visible = other == panel
 	_update_pause()
 
 
@@ -254,7 +277,7 @@ func _process(delta: float) -> void:
 		_dialog.visible = false
 	var player := world.local_player()
 	if player != null:
-		_name.text = "Lv. %d   %s" % [player.level, player.display_name]
+		_name.text = "Lv. %d   %s   %d Gold" % [player.level, player.display_name, player.gold]
 		_set_bar(_hp, player.hp, player.max_hp())
 		_set_bar(_mana, player.mana, player.max_mana())
 		var points := player.free_points()
@@ -268,6 +291,11 @@ func _process(delta: float) -> void:
 		_hint.visible = not _dialog.visible
 		_inventory.refresh(player)
 		_talents.refresh(player)
+		# Im Koop läuft die Welt weiter, wer weggeht oder fällt, handelt nicht mehr.
+		if _shop.visible and (player.downed or player.position.distance_to(World.TRADER) > 3.5):
+			_show_panel(null)
+		_shop.refresh(player)
+		_journal.refresh()
 		_actions.player = player
 	_overlay.queue_redraw()
 

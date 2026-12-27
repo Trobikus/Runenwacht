@@ -5,7 +5,7 @@ extends Control
 const WIDTH := 270.0
 
 var world: World
-var _shown := -1
+var _shown := ""
 
 
 func _ready() -> void:
@@ -13,13 +13,24 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	var state := world.stage * 8 + world.shard_mask
+	var state := "%d|%d|%s" % [world.stage, world.shard_mask, world.side]
 	if state != _shown:
 		_shown = state
 		queue_redraw()
 
 
 func _entries() -> Array:
+	var entries := _story()
+	for i in Quests.SIDE.size():
+		var quest: Dictionary = Quests.SIDE[i]
+		var progress: int = world.side[i]
+		if progress >= 0 and progress <= quest.goal:
+			var line: String = "Zurück zu Tilda" if progress == quest.goal else "%s %d/%d" % [quest.task, progress, quest.goal]
+			entries.append([quest.name, [[line, progress == quest.goal]]])
+	return entries
+
+
+func _story() -> Array:
 	var stage := world.stage
 	if stage == World.Stage.TALK:
 		return [["Ein Ruf aus dem Norden", [["Sprich mit Mira am Lagerfeuer", false]]]]

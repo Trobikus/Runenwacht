@@ -30,6 +30,8 @@ func _draw() -> void:
 	_dot(player, World.FIRE, Color(1, 0.6, 0.2), 5.0)
 	_dot(player, World.MIRA, Color(1, 0.9, 0.3), 3.0)
 	_dot(player, World.GATE, Style.PURPLE, 5.0)
+	_dot(player, World.TRADER, Color(0.4, 0.75, 1.0), 3.0)
+	_dot(player, World.TILDA, Color(1, 0.9, 0.3), 3.0)
 	for i in World.SHARDS.size():
 		if not world.shard_mask & (1 << i):
 			_dot(player, World.SHARDS[i], Color(0.8, 0.55, 1.0), 4.0)

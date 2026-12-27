@@ -33,6 +33,7 @@ var gear := PackedStringArray(Items.START_GEAR):
 		_rebuild_gear()
 var bag := PackedStringArray()
 var klass := "warrior"
+var gold := 0
 var talents := PackedInt32Array([0, 0, 0, 0])
 
 # Nur auf dem Host
@@ -164,7 +165,10 @@ func _control(delta: float) -> void:
 		if Input.is_action_just_pressed("potion"):
 			request_potion.rpc_id(1)
 		if Input.is_action_just_pressed("interact"):
-			world.request_interact.rpc_id(1)
+			if world.interaction_for(self) == "trade":
+				world.hud.open_shop()
+			else:
+				world.request_interact.rpc_id(1)
 	move_and_slide()
 	position.y = 0.0
 
@@ -385,6 +389,30 @@ func request_drop(index: int) -> void:
 	next_bag.remove_at(index)
 	bag = next_bag
 	world.spawn_entity({"kind": "loot", "pos": position, "item": id, "owner": 0, "blocked": peer_id})
+
+
+@rpc("any_peer", "call_local", "reliable")
+func request_buy(id: String) -> void:
+	if not _is_owner_request() or position.distance_to(World.TRADER) > 4.0:
+		return
+	if id == "potion":
+		if gold >= Quests.POTION_PRICE and potions < MAX_POTIONS:
+			gold -= Quests.POTION_PRICE
+			potions += 1
+	elif id in Quests.STOCK and gold >= Quests.price(id) and add_item(id):
+		gold -= Quests.price(id)
+
+
+## Die Kennung wird mitgeschickt, damit nie das falsche Stück verkauft wird.
+@rpc("any_peer", "call_local", "reliable")
+func request_sell(index: int, id: String) -> void:
+	if not _is_owner_request() or position.distance_to(World.TRADER) > 4.0 \
+			or index < 0 or index >= bag.size() or bag[index] != id:
+		return
+	var next_bag := bag.duplicate()
+	next_bag.remove_at(index)
+	bag = next_bag
+	gold += Quests.sell_price(id)
 
 
 # --- Nur auf dem Host ---
