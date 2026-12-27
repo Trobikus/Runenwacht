@@ -23,6 +23,14 @@ const PATHS := [
 	[Vector3(0, 0, -12), Vector3(-26, 0, -30)],
 ]
 const SAFE_RADIUS := 9.0
+const SHRINE := Vector3(8, 0, 15)
+const PURPLE := Color(0.66, 0.32, 1.0)
+const STONE := Color(0.5, 0.45, 0.58)
+const WOOD := Color(0.42, 0.26, 0.17)
+const LANTERNS: Array[Vector3] = [
+	Vector3(-3.2, 0, 12), Vector3(3.2, 0, 12), Vector3(-5, 0, 22), Vector3(5, 0, 22),
+	Vector3(-3.2, 0, 1), Vector3(3.2, 0, -8), Vector3(-3.6, 0, -16), Vector3(3.6, 0, -16),
+]
 ## Ort und Seltenheit des Inhalts.
 const CHESTS := [
 	[Vector3(-35, 0, 9), 0], [Vector3(37, 0, -6), 1], [Vector3(-32, 0, -33), 1], [Vector3(9, 0, -36), 2],
@@ -63,6 +71,7 @@ var _respawns: Array[Dictionary] = []
 var _shard_nodes: Array[Node3D] = []
 var _gate: StaticBody3D
 var _fire_light: OmniLight3D
+var _quest_mark: Label3D
 var _save_timer := 10.0
 
 @onready var camera: Camera3D = $Camera
@@ -101,7 +110,7 @@ func _process(delta: float) -> void:
 			camera.position = target
 		camera.position = camera.position.lerp(target, minf(1.0, delta * 8.0))
 	var time := Time.get_ticks_msec() * 0.001
-	_fire_light.light_energy = 2.2 + sin(time * 9.0) * 0.25 + sin(time * 23.0) * 0.15
+	_fire_light.light_energy = 1.3 + sin(time * 9.0) * 0.15 + sin(time * 23.0) * 0.1
 	for shard in _shard_nodes:
 		shard.rotation.y = time
 	_save_timer -= delta
@@ -398,6 +407,12 @@ func _closed_chest_near(pos: Vector3) -> int:
 
 # --- Quest ---
 
+func zone_name(pos: Vector3) -> String:
+	if pos.distance_to(FIRE) < 14.0:
+		return "Dorf Runenquell"
+	return {"ruin": "Golemruine", "forest": "Westwald", "graveyard": "Alter Friedhof", "swamp": "Nordsumpf",
+			"meadow": "Wiesental"}[_zone(pos)]
+
 func objective() -> String:
 	match stage:
 		Stage.TALK:
@@ -513,6 +528,7 @@ func _apply_state() -> void:
 		_shard_nodes[i].visible = not shard_mask & (1 << i)
 	for i in _chest_lids.size():
 		_chest_lids[i].rotation.x = -1.9 if chest_mask & (1 << i) else 0.0
+	_quest_mark.visible = stage == Stage.TALK
 	var open := stage >= Stage.BOSS
 	_gate.visible = not open
 	_gate.collision_layer = 0 if open else 1
@@ -558,6 +574,7 @@ func _build_scenery() -> void:
 	_build_ruin()
 	_build_shards()
 	_build_chests()
+	_build_decoration(rng)
 	for side: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
 		var size := Vector3(1, 4, HALF * 2) if side.x != 0.0 else Vector3(HALF * 2, 4, 1)
 		_collider(_box_shape(size), side * (HALF - 1.0) + Vector3.UP * 2.0)
@@ -588,8 +605,8 @@ func _path_distance(pos: Vector3) -> float:
 ## Boden aus Säulen mit leichten Stufen. Nie höher als 0, damit keine Figur versinkt.
 func _build_ground() -> void:
 	var colors := {
-		"meadow": Color(0.36, 0.55, 0.27), "forest": Color(0.24, 0.42, 0.22),
-		"graveyard": Color(0.38, 0.4, 0.36), "swamp": Color(0.27, 0.36, 0.25), "ruin": Color(0.4, 0.39, 0.42),
+		"meadow": Color(0.27, 0.42, 0.27), "forest": Color(0.18, 0.32, 0.24),
+		"graveyard": Color(0.34, 0.33, 0.4), "swamp": Color(0.22, 0.31, 0.29), "ruin": Color(0.39, 0.34, 0.47),
 	}
 	var noise := FastNoiseLite.new()
 	noise.seed = 7
@@ -606,41 +623,57 @@ func _build_ground() -> void:
 			var zone := _zone(pos + Vector3(n, 0, -n) * 4.0)
 			var color: Color = colors[zone]
 			var top := 0.0 if n > 0.15 else (-0.07 if n > -0.2 else -0.14)
-			if _path_distance(pos) + n * 0.8 < 1.2:
-				color = Color(0.56, 0.46, 0.32)
-				top = -0.14
-			elif zone == "ruin":
-				top = -0.07 if (x / 4 + z / 4) % 2 == 0 else -0.1
-				color = color.darkened(0.08) if (x / 4 + z / 4) % 2 == 0 else color
 			var shade := n * 0.1 + (posmod(x * 73 + z * 179, 7) - 3) * 0.012
+			var plaza := pos.distance_to(FIRE) + n * 2.0 < 10.5 or pos.distance_to(SHRINE) < 4.0
+			if plaza or _path_distance(pos) + n * 0.8 < 1.2:
+				# Pflastersteine aus je zwei mal zwei Zellen, jede Reihe versetzt.
+				var stone_x := (x + (z / 2) % 2) / 2
+				color = Color(0.47, 0.4, 0.51)
+				top = -0.1
+				shade = (posmod(stone_x * 37 + (z / 2) * 91, 9) - 4) * 0.022
+				if (x + (z / 2) % 2) % 2 == 0 and z % 2 == 0:
+					shade -= 0.05
+			elif zone == "ruin":
+				var even := (x / 4 + z / 4) % 2 == 0
+				top = -0.07 if even else -0.1
+				color = color.darkened(0.08) if even else color
 			tops[z * cells + x] = top
 			tints[z * cells + x] = color.lightened(shade) if shade > 0.0 else color.darkened(-shade)
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for z in cells:
-		for x in cells:
-			var i := z * cells + x
-			var top := tops[i]
-			var x0 := x * 0.5 - HALF
-			var z0 := z * 0.5 - HALF
-			Vox.quad(tool, Vector3.UP, Vector3(x0, top, z0), Vector3(0, 0, 0.5), Vector3(0.5, 0, 0), tints[i])
-			# Stufenkanten nur dort, wo der Nachbar tiefer liegt.
-			for side: Array in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
-				var nx: int = x + side[0]
-				var nz: int = z + side[1]
-				var low := -0.6 if nx < 0 or nz < 0 or nx >= cells or nz >= cells else tops[nz * cells + nx]
-				if low >= top:
-					continue
-				var normal := Vector3(side[0], 0, side[1])
-				var along := Vector3(0, 0, 0.5) if side[0] != 0 else Vector3(0.5, 0, 0)
-				var corner := Vector3(x0 + (0.5 if side[0] > 0 else 0.0), low, z0 + (0.5 if side[1] > 0 else 0.0))
-				var up := Vector3(0, top - low, 0)
-				var flip: bool = side[0] < 0 or side[1] > 0
-				Vox.quad(tool, normal, corner, along if flip else up, up if flip else along, tints[i].darkened(0.15))
-	tool.set_material(Vox.material())
-	var ground := MeshInstance3D.new()
-	ground.mesh = tool.commit()
-	$Scenery.add_child(ground)
+	# In Kacheln, weil der Renderer je Mesh nur wenige Lichter rechnet.
+	const CHUNK := 24
+	for cz in range(0, cells, CHUNK):
+		for cx in range(0, cells, CHUNK):
+			var tool := SurfaceTool.new()
+			tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for z in range(cz, mini(cz + CHUNK, cells)):
+				for x in range(cx, mini(cx + CHUNK, cells)):
+					_ground_cell(tool, x, z, cells, tops, tints)
+			tool.set_material(Vox.material())
+			var ground := MeshInstance3D.new()
+			ground.mesh = tool.commit()
+			$Scenery.add_child(ground)
+
+
+func _ground_cell(tool: SurfaceTool, x: int, z: int, cells: int, tops: PackedFloat32Array,
+		tints: PackedColorArray) -> void:
+	var i := z * cells + x
+	var top := tops[i]
+	var x0 := x * 0.5 - HALF
+	var z0 := z * 0.5 - HALF
+	Vox.quad(tool, Vector3.UP, Vector3(x0, top, z0), Vector3(0, 0, 0.5), Vector3(0.5, 0, 0), tints[i])
+	# Stufenkanten nur dort, wo der Nachbar tiefer liegt.
+	for side: Array in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
+		var nx: int = x + side[0]
+		var nz: int = z + side[1]
+		var low := -0.6 if nx < 0 or nz < 0 or nx >= cells or nz >= cells else tops[nz * cells + nx]
+		if low >= top:
+			continue
+		var normal := Vector3(side[0], 0, side[1])
+		var along := Vector3(0, 0, 0.5) if side[0] != 0 else Vector3(0.5, 0, 0)
+		var corner := Vector3(x0 + (0.5 if side[0] > 0 else 0.0), low, z0 + (0.5 if side[1] > 0 else 0.0))
+		var up := Vector3(0, top - low, 0)
+		var flip: bool = side[0] < 0 or side[1] > 0
+		Vox.quad(tool, normal, corner, along if flip else up, up if flip else along, tints[i].darkened(0.15))
 
 
 func _build_village() -> void:
@@ -671,21 +704,187 @@ func _build_village() -> void:
 	_build_mira(wood)
 
 
+## Fachwerkhaus mit violettem Schieferdach, Tür zur -Z-Seite.
 func _build_house(node: Node3D, wood: Color) -> void:
-	var wall := Color(0.8, 0.72, 0.58)
+	var wall := Color(0.72, 0.6, 0.52)
+	var beam := wood.darkened(0.2)
 	var house := Vox.new(0.25)
-	house.box(Vector3(0, 1.1, 0), Vector3(4, 2.25, 3.0), wall)
-	for x: float in [-1.875, 1.875]:
+	house.box(Vector3(0, 0.25, 0), Vector3(4.25, 0.5, 3.25), STONE.darkened(0.15))
+	house.box(Vector3(0, 1.4, 0), Vector3(4, 1.75, 3.0), wall)
+	for x: float in [-1.875, -0.625, 0.625, 1.875]:
 		for z: float in [-1.375, 1.375]:
-			house.box(Vector3(x, 1.1, z), Vector3(0.25, 2.25, 0.25), wood)
-	for step in 5:
-		house.box(Vector3(0, 2.375 + step * 0.25, 0), Vector3(4.5, 0.25, 3.75 - step * 0.75),
-				Color(0.6, 0.26, 0.2).lightened(step % 2 * 0.08))
-	house.box(Vector3(1.25, 3.25, 0.5), Vector3(0.5, 1.0, 0.5), Color(0.45, 0.42, 0.42))
-	house.box(Vector3(0, 0.75, -1.5), Vector3(0.75, 1.5, 0.25), wood.darkened(0.25))
+			house.box(Vector3(x, 1.4, z), Vector3(0.25, 1.75, 0.25), beam)
+	for y: float in [0.625, 2.125]:
+		for z: float in [-1.375, 1.375]:
+			house.box(Vector3(0, y, z), Vector3(4, 0.25, 0.25), beam)
+	for step in 7:
+		var slate := Color(0.3, 0.23, 0.45).lightened(step % 2 * 0.09)
+		house.box(Vector3(0, 2.375 + step * 0.25, 0), Vector3(4.5, 0.25, 3.75 - step * 0.5), slate)
+		for x: float in [-2.125, 2.125]:
+			house.box(Vector3(x, 2.375 + step * 0.25, 0), Vector3(0.25, 0.25, 3.75 - step * 0.5), beam)
+	house.box(Vector3(1.25, 3.75, 0.5), Vector3(0.5, 1.25, 0.5), STONE)
+	house.box(Vector3(0, 0.875, -1.5), Vector3(0.75, 1.5, 0.25), wood.darkened(0.3))
+	house.box(Vector3(0, 1.75, -1.625), Vector3(1.25, 0.25, 0.25), beam)
 	house.place(node)
-	Vox.new(0.25, 0.8).box(Vector3(1.25, 1.25, -1.5), Vector3(0.5, 0.5, 0.25), Color(1, 0.85, 0.45)) \
-			.box(Vector3(-1.25, 1.25, -1.5), Vector3(0.5, 0.5, 0.25), Color(1, 0.85, 0.45)).place(node, Vector3(0, 0, -0.03))
+	var glass := Vox.new(0.125, 1.2)
+	for x: float in [-1.25, 1.25]:
+		glass.box(Vector3(x, 1.375, -1.5), Vector3(0.5, 0.625, 0.125), Color(1, 0.76, 0.32))
+		for z: float in [-0.6, 0.6]:
+			glass.box(Vector3(signf(x) * 2.0, 1.375, z), Vector3(0.125, 0.625, 0.5), Color(1, 0.76, 0.32))
+	glass.place(node, Vector3(0, 0, -0.03))
+
+
+## Lampen, Banner, Runenbrunnen, Marktstand, Torbogen und Blumen.
+func _build_decoration(rng: RandomNumberGenerator) -> void:
+	_build_lanterns()
+	_build_shrine()
+	_build_stall(Vector3(-8.5, 0, 10.5))
+	_build_arch()
+	for spot: Vector3 in [Vector3(-4.6, 0, 26), Vector3(4.6, 0, 14.5), Vector3(-4.5, 0, -16.5), Vector3(4.5, 0, -16.5)]:
+		_banner(spot)
+	var crate := Vox.new(0.1).box(Vector3(0, 0.35, 0), Vector3(0.7, 0.7, 0.7), WOOD.lightened(0.1))
+	for x: float in [-0.3, 0.3]:
+		crate.box(Vector3(x, 0.35, 0), Vector3(0.1, 0.8, 0.8), WOOD.darkened(0.2))
+	var mesh := crate.mesh()
+	var crates: Array[Transform3D] = []
+	for spot: Vector3 in [Vector3(-10.5, 0, 12.5), Vector3(-9.9, 0, 13.2), Vector3(-4.6, 0, 25.6), Vector3(10.4, 0, 22.5)]:
+		crates.append(Transform3D(Basis(Vector3.UP, spot.x), spot))
+		_collider(_cylinder_shape(0.4), spot)
+	_scatter(mesh, crates)
+	_build_flowers(rng)
+
+
+func _build_lanterns() -> void:
+	var post := Vox.new(0.1)
+	post.box(Vector3(0, 0.1, 0), Vector3(0.4, 0.2, 0.4), STONE)
+	post.box(Vector3(0, 0.9, 0), Vector3(0.2, 1.6, 0.2), WOOD)
+	post.box(Vector3(0, 2.15, 0), Vector3(0.5, 0.1, 0.5), Color(0.2, 0.16, 0.2))
+	var post_mesh := post.mesh()
+	var flame := Vox.new(0.1, 2.0).box(Vector3(0, 1.9, 0), Vector3(0.3, 0.4, 0.3), Color(1, 0.72, 0.25)).mesh()
+	var spots: Array[Transform3D] = []
+	for spot in LANTERNS:
+		spots.append(Transform3D(Basis.IDENTITY, spot))
+		_collider(_cylinder_shape(0.2), spot)
+		_light(spot + Vector3.UP * 2.0, Color(1, 0.68, 0.32), 4.0, 0.7)
+	_scatter(post_mesh, spots)
+	_scatter(flame, spots)
+
+
+func _build_shrine() -> void:
+	var basin := Vox.new(0.25)
+	basin.cone(Vector3.ZERO, 2.0, 2.0, 0.5, STONE)
+	basin.cone(Vector3(0, 0.5, 0), 1.6, 1.6, 0.25, Color(0.3, 0.45, 0.85))
+	for i in 12:
+		var at := Vector3.RIGHT.rotated(Vector3.UP, i * TAU / 12.0) * 1.85
+		basin.box(at + Vector3(0, 0.625, 0), Vector3(0.5, 0.25, 0.5), STONE.lightened(0.12))
+	basin.cone(Vector3(0, 0.75, 0), 0.8, 0.6, 0.5, STONE.darkened(0.1))
+	basin.box(Vector3(0, 2.25, 0), Vector3(1.0, 2.0, 0.5), STONE)
+	basin.box(Vector3(0, 3.375, 0), Vector3(0.5, 0.25, 0.5), STONE.lightened(0.1))
+	basin.place($Scenery, SHRINE)
+	var turned := Node3D.new()
+	turned.position = SHRINE
+	turned.rotation.y = PI / 4.0
+	$Scenery.add_child(turned)
+	_rune(turned, Vector3(0, 2.2, 0.32), PURPLE, 0.14)
+	_rune(turned, Vector3(0, 2.2, -0.32), PURPLE, 0.14)
+	_collider(_cylinder_shape(2.0), SHRINE)
+	_light(SHRINE + Vector3(0.8, 2.4, 0.8), PURPLE, 5.0, 0.9)
+
+
+## Das Zeichen der Wacht: ein Ring mit Stab.
+func _rune(parent: Node3D, pos: Vector3, color: Color, unit: float) -> void:
+	var rune := Vox.new(unit, 1.6)
+	for cell: Vector2i in [Vector2i(0, 4), Vector2i(0, 3), Vector2i(0, 2), Vector2i(0, 1), Vector2i(0, 0),
+			Vector2i(0, -1), Vector2i(0, -2), Vector2i(0, -3), Vector2i(0, -4), Vector2i(-1, 2), Vector2i(1, 2),
+			Vector2i(-2, 1), Vector2i(2, 1), Vector2i(-2, 0), Vector2i(2, 0), Vector2i(-1, -1), Vector2i(1, -1)]:
+		rune.box(Vector3(cell.x, cell.y, 0) * unit, Vector3.ONE * unit, color)
+	rune.place(parent, pos)
+
+
+func _banner(pos: Vector3) -> void:
+	var node := Node3D.new()
+	node.position = pos
+	node.rotation.y = PI / 4.0
+	$Scenery.add_child(node)
+	var pole := Vox.new(0.1)
+	pole.box(Vector3(0, 1.6, -0.1), Vector3(0.2, 3.2, 0.2), WOOD.darkened(0.2))
+	pole.box(Vector3(0, 3.0, 0), Vector3(1.3, 0.1, 0.1), Style.GOLD)
+	var cloth := Color(0.36, 0.14, 0.55)
+	pole.box(Vector3(0, 2.2, 0.05), Vector3(1.0, 1.5, 0.1), cloth)
+	for x: float in [-0.35, 0.35]:
+		pole.box(Vector3(x, 1.3, 0.05), Vector3(0.3, 0.3, 0.1), cloth)
+	pole.place(node)
+	_rune(node, Vector3(0, 2.25, 0.14), Color(1, 0.75, 0.3), 0.1)
+	_collider(_cylinder_shape(0.2), pos)
+
+
+func _build_stall(pos: Vector3) -> void:
+	var node := Node3D.new()
+	node.position = pos
+	node.rotation.y = PI / 2.0
+	$Scenery.add_child(node)
+	var stall := Vox.new(0.2)
+	stall.box(Vector3(0, 0.5, 0), Vector3(2.8, 1.0, 1.0), WOOD)
+	stall.box(Vector3(0, 1.1, 0), Vector3(3.0, 0.2, 1.2), WOOD.lightened(0.15))
+	for x: float in [-1.4, 1.4]:
+		for z: float in [-0.6, 0.6]:
+			stall.box(Vector3(x, 1.4, z), Vector3(0.2, 2.8, 0.2), WOOD.darkened(0.2))
+	for i in 8:
+		var stripe := Color(0.45, 0.2, 0.6) if i % 2 == 0 else Color(0.85, 0.78, 0.68)
+		stall.box(Vector3(-1.4 + i * 0.4, 2.9, 0), Vector3(0.4, 0.2, 1.8), stripe)
+		stall.box(Vector3(-1.4 + i * 0.4, 2.6, 0.9), Vector3(0.4, 0.4, 0.2), stripe)
+	for goods: Array in [[-0.9, Color(0.85, 0.2, 0.2)], [0.0, Color(0.25, 0.5, 0.9)], [0.9, Color(0.9, 0.7, 0.25)]]:
+		stall.box(Vector3(goods[0], 1.4, 0), Vector3(0.4, 0.4, 0.4), goods[1])
+	stall.place(node)
+	_collider(_box_shape(Vector3(3.0, 3, 1.4)), pos + Vector3.UP, PI / 2.0)
+
+
+## Steinbogen um das Runentor, die Pfeiler stehen in der Ruinenmauer.
+func _build_arch() -> void:
+	var arch := Vox.new(0.25)
+	for x: float in [-2.5, 2.5]:
+		arch.box(Vector3(x, 1.75, 0), Vector3(1.25, 3.5, 1.5), STONE)
+		arch.box(Vector3(x, 0.25, 0), Vector3(1.5, 0.5, 1.75), STONE.darkened(0.15))
+	arch.box(Vector3(0, 3.75, 0), Vector3(6.25, 0.75, 1.5), STONE.lightened(0.05))
+	for i in 3:
+		arch.box(Vector3(0, 4.25 + i * 0.25, 0), Vector3(3.5 - i, 0.25, 1.25), STONE.darkened(0.05 * i))
+	arch.place($Scenery, GATE)
+	_rune($Scenery, GATE + Vector3(0, 3.9, 0.85), PURPLE, 0.125)
+	for x: float in [-2.5, 2.5]:
+		_collider(_box_shape(Vector3(1.25, 4, 1.5)), GATE + Vector3(x, 2, 0))
+	_light(GATE + Vector3(0, 3.0, 1.6), PURPLE, 5.0, 0.9)
+
+
+func _build_flowers(rng: RandomNumberGenerator) -> void:
+	var meshes: Array[ArrayMesh] = []
+	for color: Color in [Color(0.75, 0.35, 0.95), Color(1.0, 0.55, 0.7), Color(1.0, 0.85, 0.35), Color(0.36, 0.56, 0.3)]:
+		var tuft := Vox.new(0.1)
+		for offset: Vector3 in [Vector3.ZERO, Vector3(0.3, 0, 0.2), Vector3(-0.2, 0, 0.3)]:
+			tuft.box(offset + Vector3(0, 0.05, 0), Vector3(0.1, 0.2, 0.1), Color(0.3, 0.5, 0.26))
+			tuft.box(offset + Vector3(0, 0.2, 0), Vector3(0.1, 0.1, 0.1), color)
+		meshes.append(tuft.mesh())
+	var spots: Array[Array] = [[], [], [], []]
+	for i in 700:
+		var pos := Vector3(rng.randf_range(-HALF, HALF), -0.07, rng.randf_range(-HALF, HALF))
+		var kind := rng.randi_range(0, 5)
+		var zone := _zone(pos)
+		if zone == "ruin" or _path_distance(pos) < 1.8 or pos.distance_to(FIRE) < 11.0 \
+				or (zone != "meadow" and kind < 3):
+			continue
+		spots[mini(kind, 3)].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), pos))
+	for kind in 4:
+		var transforms: Array[Transform3D] = []
+		transforms.assign(spots[kind])
+		_scatter(meshes[kind], transforms)
+
+
+func _light(pos: Vector3, color: Color, reach: float, energy: float) -> void:
+	var light := OmniLight3D.new()
+	light.light_color = color
+	light.omni_range = reach
+	light.light_energy = energy
+	light.position = pos
+	$Scenery.add_child(light)
 
 
 func _build_mira(wood: Color) -> void:
@@ -693,6 +892,15 @@ func _build_mira(wood: Color) -> void:
 	mira.position = MIRA
 	mira.rotation.y = PI / 2.0
 	$Scenery.add_child(mira)
+	_quest_mark = Label3D.new()
+	_quest_mark.text = "!"
+	_quest_mark.modulate = Color(1, 0.82, 0.2)
+	_quest_mark.font_size = 160
+	_quest_mark.outline_size = 32
+	_quest_mark.pixel_size = 0.007
+	_quest_mark.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_quest_mark.position.y = 2.6
+	mira.add_child(_quest_mark)
 	var robe := Color(0.5, 0.32, 0.6)
 	var skin := Color(0.9, 0.72, 0.58)
 	var hair := Color(0.86, 0.86, 0.9)
@@ -742,15 +950,15 @@ func _build_ruin() -> void:
 	shape.shape = _box_shape(Vector3(4, 4, 0.8))
 	shape.position.y = 2.0
 	_gate.add_child(shape)
-	var bars := Vox.new(0.2, 0.8)
+	var bars := Vox.new(0.2, 1.4)
 	for i in 5:
-		bars.box(Vector3(-1.6 + i * 0.8, 1.2, 0), Vector3(0.2, 2.4, 0.2), Color(0.3, 0.7, 0.95))
+		bars.box(Vector3(-1.6 + i * 0.8, 1.2, 0), Vector3(0.2, 2.4, 0.2), PURPLE)
 	bars.place(_gate)
 	Vox.new(0.2).box(Vector3(0, 2.3, 0), Vector3(4, 0.2, 0.4), stone.darkened(0.3)).place(_gate)
 
 
 func _build_shards() -> void:
-	var blue := Color(0.4, 0.85, 1)
+	var blue := Color(0.75, 0.45, 1.0)
 	for pos in SHARDS:
 		var shard := Node3D.new()
 		shard.position = pos
@@ -759,7 +967,7 @@ func _build_shards() -> void:
 		for layer: Array in [[0.55, 0.2], [0.75, 0.4], [0.95, 0.6], [1.15, 0.4], [1.35, 0.2]]:
 			gem.box(Vector3(0, layer[0], 0), Vector3(layer[1], 0.2, layer[1]), blue)
 		gem.place(shard)
-		Vox.new(0.4).box(Vector3(0, 7.8, 0), Vector3(0.4, 12.0, 0.4), Color(0.5, 0.9, 1, 0.2)).place(shard)
+		Vox.new(0.4).box(Vector3(0, 7.8, 0), Vector3(0.4, 12.0, 0.4), Color(0.75, 0.5, 1.0, 0.2)).place(shard)
 		_shard_nodes.append(shard)
 
 
@@ -788,7 +996,7 @@ func _build_chests() -> void:
 
 
 func _build_trees(rng: RandomNumberGenerator) -> void:
-	var trees: Array[Array] = [[], [], []]
+	var trees: Array[Array] = [[], [], [], [], [], []]
 	var spots: Array[Vector3] = []
 	for i in 900:
 		var pos := Vector3(rng.randf_range(-HALF, HALF), 0, rng.randf_range(-HALF, HALF))
@@ -801,17 +1009,18 @@ func _build_trees(rng: RandomNumberGenerator) -> void:
 		if not keep or zone == "ruin" or (zone == "graveyard" and not border) or not _is_free(pos, 2.4, spots, 2.2):
 			continue
 		spots.append(pos)
-		trees[0 if scale_factor < 0.95 else (1 if scale_factor < 1.1 else 2)].append(Transform3D(Basis.IDENTITY, pos))
+		var red := 3 if pos.z > 4.0 and posmod(int(pos.x * 7.0 + pos.z * 13.0), 3) == 0 else 0
+		trees[red + (0 if scale_factor < 0.95 else (1 if scale_factor < 1.1 else 2))].append(Transform3D(Basis.IDENTITY, pos))
 		_collider(_cylinder_shape(0.35), pos)
-	for size in 3:
+	for size in 6:
 		var transforms: Array[Transform3D] = []
 		transforms.assign(trees[size])
-		_scatter(_tree_mesh(size), transforms)
+		_scatter(_tree_mesh(size % 3, size >= 3), transforms)
 
 
-func _tree_mesh(size: int) -> ArrayMesh:
+func _tree_mesh(size: int, red: bool) -> ArrayMesh:
 	var tree := Vox.new(0.25)
-	var leaves := Color(0.18, 0.42, 0.21).lightened(size * 0.03)
+	var leaves := (Color(0.62, 0.13, 0.24) if red else Color(0.14, 0.34, 0.24)).lightened(size * 0.03)
 	tree.box(Vector3(0, 0.375, 0), Vector3(0.5, 0.75, 0.5), Color(0.4, 0.27, 0.16))
 	var widths: Array = [[1.5, 1.0, 0.5], [2.0, 1.5, 1.0, 0.5], [2.0, 2.0, 1.5, 1.0, 0.5]][size]
 	for i in widths.size():
@@ -841,7 +1050,7 @@ func _build_graves(rng: RandomNumberGenerator) -> void:
 
 
 func _is_free(pos: Vector3, path_gap: float, spots: Array[Vector3], gap: float) -> bool:
-	if _path_distance(pos) < path_gap or pos.distance_to(FIRE) < 11.0:
+	if _path_distance(pos) < path_gap or pos.distance_to(FIRE) < 11.0 or pos.distance_to(SHRINE) < 4.0:
 		return false
 	for spawn: Array in SPAWNS:
 		if pos.distance_to(spawn[1]) < 1.6:

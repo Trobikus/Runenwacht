@@ -21,22 +21,25 @@ var _found := {}
 
 func _ready() -> void:
 	layer = 10
-	var back := ColorRect.new()
-	back.color = Color(0.07, 0.1, 0.12)
+	var back := TextureRect.new()
+	back.texture = preload("res://assets/title.jpg")
+	back.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	back.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	back.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(back)
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	panel.offset_left = -384.0
+	panel.offset_right = -16.0
+	panel.offset_top = -16.0
+	panel.offset_bottom = -16.0
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	add_child(panel)
 	var box := VBoxContainer.new()
-	box.custom_minimum_size.x = 420
-	box.add_theme_constant_override("separation", 7)
-	center.add_child(box)
+	box.add_theme_constant_override("separation", 5)
+	panel.add_child(box)
+	_label(box, "Ein Abenteuer für einen oder zwei · Version %s" % LanDiscovery.version(), 13)
 
-	var title := _label(box, "Runenwacht", 44)
-	title.add_theme_color_override("font_color", Color(0.95, 0.8, 0.45))
-	_label(box, "Ein kleines Abenteuer für einen oder zwei · Version %s" % LanDiscovery.version(), 16)
-	box.add_child(HSeparator.new())
 
 	_name_edit = LineEdit.new()
 	_name_edit.placeholder_text = "Dein Name"
@@ -48,7 +51,8 @@ func _ready() -> void:
 	for id in Skills.ORDER:
 		_class_box.add_item(Skills.CLASSES[id].name)
 	box.add_child(_class_box)
-	_class_info = _label(box, "", 14)
+	_class_info = _label(box, "", 12)
+	_class_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_class_box.item_selected.connect(_show_class)
 	_class_box.select(maxi(0, Skills.ORDER.find(str(SaveGame.read("character").get("klass", "warrior")))))
 	_show_class(_class_box.selected)
@@ -63,7 +67,7 @@ func _ready() -> void:
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_ip_edit = LineEdit.new()
-	_ip_edit.placeholder_text = "oder IP des Hosts, z. B. 192.168.0.12"
+	_ip_edit.placeholder_text = "IP des Hosts, z. B. 192.168.0.12"
 	_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ip_edit.text_submitted.connect(func(_t: String) -> void: _join_typed())
 	row.add_child(_ip_edit)
@@ -73,9 +77,11 @@ func _ready() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.add_theme_color_override("font_color", Color(1, 0.7, 0.5))
 	_cancel = _button(box, "Abbrechen", cancel_pressed.emit)
-	box.add_child(HSeparator.new())
-	_reset = _button(box, "Spielstand zurücksetzen", _on_reset)
-	_button(box, "Beenden", func() -> void: get_tree().quit())
+	var foot := HBoxContainer.new()
+	box.add_child(foot)
+	_reset = _button(foot, "Spielstand zurücksetzen", _on_reset)
+	_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(foot, "Beenden", func() -> void: get_tree().quit())
 	show_menu("")
 
 
@@ -107,6 +113,7 @@ func show_menu(message: String) -> void:
 
 func show_status(message: String) -> void:
 	_status.text = message
+	_status.visible = not message.is_empty()
 
 
 func show_connecting(address: String) -> void:

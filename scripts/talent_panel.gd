@@ -14,12 +14,6 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	grow_horizontal = Control.GROW_DIRECTION_BOTH
 	grow_vertical = Control.GROW_DIRECTION_BOTH
-	var back := StyleBoxFlat.new()
-	back.bg_color = Color(0.17, 0.155, 0.14, 0.97)
-	back.border_color = Color(0.8, 0.64, 0.3)
-	back.set_border_width_all(3)
-	back.set_content_margin_all(16)
-	add_theme_stylebox_override("panel", back)
 	_box = VBoxContainer.new()
 	_box.custom_minimum_size.x = 620
 	add_child(_box)
