@@ -23,6 +23,8 @@ var _dialog_text: Label
 var _dialog_time := 0.0
 var _menu: PanelContainer
 var _inventory: InventoryPanel
+var _talents: TalentPanel
+var _actions: ActionBar
 
 
 func setup(for_world: World) -> void:
@@ -46,9 +48,9 @@ func setup(for_world: World) -> void:
 	_objective = _anchored(Control.PRESET_CENTER_TOP, Vector2(-300, 16), 20)
 	_toast = _anchored(Control.PRESET_CENTER_TOP, Vector2(-300, 90), 26)
 	_toast.add_theme_color_override("font_color", Color(1, 0.88, 0.5))
-	_hint = _anchored(Control.PRESET_CENTER_BOTTOM, Vector2(-300, -180), 22)
+	_hint = _anchored(Control.PRESET_CENTER_BOTTOM, Vector2(-300, -240), 22)
 	var keys := _anchored(Control.PRESET_CENTER_BOTTOM, Vector2(-300, -34), 14)
-	keys.text = "WASD Laufen · Linksklick Schwert · Rechtsklick Feuerball · Leertaste Rolle · Q Trank · E Aktion · I Inventar · Esc Menü"
+	keys.text = "WASD Laufen · Linksklick Angriff · 1–4 Fähigkeiten · Leertaste Rolle · Q Trank · E Aktion · I Inventar · K Talente · Esc Menü"
 	keys.modulate.a = 0.65
 	var info := _anchored(Control.PRESET_TOP_RIGHT, Vector2(-620, 16), 14)
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -56,7 +58,7 @@ func setup(for_world: World) -> void:
 
 	_dialog = PanelContainer.new()
 	_dialog.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_dialog.position = Vector2(-320, -160)
+	_dialog.position = Vector2(-320, -210)
 	_dialog.custom_minimum_size = Vector2(640, 90)
 	_dialog.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialog.visible = false
@@ -64,6 +66,11 @@ func setup(for_world: World) -> void:
 	_dialog_text = _label(_dialog, 18)
 	_dialog_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
+	_actions = ActionBar.new()
+	add_child(_actions)
+	_talents = TalentPanel.new()
+	_talents.close_requested.connect(_set_talents.bind(false))
+	add_child(_talents)
 	_inventory = InventoryPanel.new()
 	_inventory.close_requested.connect(_set_inventory.bind(false))
 	add_child(_inventory)
@@ -88,7 +95,7 @@ func setup(for_world: World) -> void:
 
 
 func blocks_input() -> bool:
-	return _menu.visible or _inventory.visible
+	return _menu.visible or _inventory.visible or _talents.visible
 
 
 func toast(text: String) -> void:
@@ -108,10 +115,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("menu"):
 		if _inventory.visible:
 			_set_inventory(false)
+		elif _talents.visible:
+			_set_talents(false)
 		else:
 			_toggle_menu()
 	elif event.is_action_pressed("inventory") and not _menu.visible:
 		_set_inventory(not _inventory.visible)
+	elif event.is_action_pressed("talents") and not _menu.visible:
+		_set_talents(not _talents.visible)
 
 
 func _toggle_menu() -> void:
@@ -119,8 +130,17 @@ func _toggle_menu() -> void:
 	_update_pause()
 
 
+func _set_talents(open: bool) -> void:
+	_talents.visible = open
+	if open:
+		_inventory.visible = false
+	_update_pause()
+
+
 func _set_inventory(open: bool) -> void:
 	_inventory.visible = open
+	if open:
+		_talents.visible = false
 	_update_pause()
 
 
@@ -145,6 +165,10 @@ func _process(delta: float) -> void:
 		_hint.text = "Du bist am Boden …" if player.downed else str(HINTS.get(world.interaction_for(player), ""))
 		_hint.visible = not _dialog.visible
 		_inventory.refresh(player)
+		_talents.refresh(player)
+		_actions.player = player
+		if player.free_points() > 0:
+			_stats.text += " · K: %d Talentpunkte" % player.free_points()
 	_overlay.queue_redraw()
 
 
