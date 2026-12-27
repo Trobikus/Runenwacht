@@ -15,6 +15,9 @@ const AREA_SCENE := preload("res://scenes/area.tscn")
 const HALF := 42.0
 const FIRE := Vector3(0, 0, 20)
 const MIRA := Vector3(3.5, 0, 17)
+const TILDA := Vector3(-4.2, 0, 14)
+const STALL := Vector3(9.3, 0, 18.8)
+const TRADER := Vector3(8.4, 0, 21.6)
 const GATE := Vector3(0, 0, -18)
 const SHARDS: Array[Vector3] = [Vector3(-31, 0, 2), Vector3(31, 0, 0), Vector3(-26, 0, -30)]
 const PATHS := [
@@ -66,6 +69,12 @@ var chest_mask := 0:
 		chest_mask = value
 		_apply_state()
 
+var side := PackedInt32Array([-1, -1, -1]):
+	set(value):
+		side = value
+		_apply_state()
+
+var _side_mark: Label3D
 var _chest_lids: Array[Node3D] = []
 var _respawns: Array[Dictionary] = []
 var _shard_nodes: Array[Node3D] = []
@@ -91,6 +100,12 @@ func _ready() -> void:
 	shard_mask = clampi(int(data.get("shards", 0)), 0, 7)
 	chest_mask = clampi(int(data.get("chests", 0)), 0, (1 << CHESTS.size()) - 1)
 	stage = clampi(int(data.get("stage", 0)), 0, Stage.DONE)
+	var saved: Variant = data.get("side")
+	if saved is Array:
+		var next := side.duplicate()
+		for i in mini(saved.size(), next.size()):
+			next[i] = clampi(int(saved[i]), -1, Quests.SIDE[i].goal + 1)
+		side = next
 	for i in SPAWNS.size():
 		if SPAWNS[i][0] != "golem" or stage != Stage.DONE:
 			spawn_enemy(SPAWNS[i][0], SPAWNS[i][1], i)
@@ -155,6 +170,7 @@ func _add_player(id: int, data: Dictionary) -> void:
 		"id": id,
 		"name": str(data.get("name", "Held")).left(16),
 		"level": level,
+		"gold": clampi(int(data.get("gold", 0)), 0, 999999),
 		"klass": klass,
 		"talents": _valid_talents(data.get("talents"), klass, level),
 		"xp": maxi(0, int(data.get("xp", 0))),
@@ -171,6 +187,7 @@ func _create_player(data: Dictionary) -> Node:
 	player.peer_id = data.id
 	player.display_name = data.name
 	player.level = data.level
+	player.gold = data.gold
 	player.klass = data.klass
 	player.talents = data.talents
 	player.xp = data.xp
@@ -241,7 +258,7 @@ func save_character() -> void:
 		talents[player.klass] = Array(player.talents)
 		SaveGame.write("character", {
 			"klass": player.klass, "talents": talents,
-			"name": player_name, "level": player.level, "xp": player.xp, "potions": player.potions,
+			"name": player_name, "gold": player.gold, "level": player.level, "xp": player.xp, "potions": player.potions,
 			"gear": Array(player.gear), "bag": Array(player.bag),
 		})
 
@@ -355,6 +372,16 @@ func _create_entity(data: Dictionary) -> Node:
 func on_enemy_killed(enemy: Enemy) -> void:
 	for player: Player in players.get_children():
 		player.gain_xp(enemy.stats().xp)
+		match enemy.type:
+			"slime":
+				player.gold += randi_range(3, 6)
+			"skeleton":
+				player.gold += randi_range(8, 14)
+			"golem":
+				player.gold += 150
+	for i in Quests.SIDE.size():
+		if Quests.SIDE[i].kind == enemy.type:
+			_advance_side(i, side[i] + 1)
 	_drop_loot(enemy)
 	if enemy.type == "golem":
 		stage = Stage.DONE
@@ -388,8 +415,12 @@ func _drop_loot(enemy: Enemy) -> void:
 
 func _open_chest(index: int) -> void:
 	chest_mask |= 1 << index
+	for i in Quests.SIDE.size():
+		if Quests.SIDE[i].kind == "chest":
+			_advance_side(i, _opened_chests())
 	_save_world()
 	for player: Player in players.get_children():
+		player.gold += [25, 50, 100][CHESTS[index][1]]
 		var item := Items.random_of(CHESTS[index][1])
 		if player.add_item(item):
 			announce.rpc_id(player.peer_id, "Aus der Truhe: %s (Taste I)" % Items.get_name_of(item))
@@ -406,6 +437,68 @@ func _closed_chest_near(pos: Vector3) -> int:
 
 
 # --- Quest ---
+
+## Setzt den Stand einer angenommenen Nebenquest, höchstens bis zum Ziel.
+func _advance_side(index: int, value: int) -> void:
+	var goal: int = Quests.SIDE[index].goal
+	if side[index] < 0 or side[index] >= goal:
+		return
+	var next := side.duplicate()
+	next[index] = mini(value, goal)
+	side = next
+	if next[index] == goal:
+		announce.rpc("%s: fertig! Hol dir die Belohnung bei Tilda." % Quests.SIDE[index].name)
+	_save_world()
+
+
+func _opened_chests() -> int:
+	var count := 0
+	for i in CHESTS.size():
+		count += chest_mask >> i & 1
+	return count
+
+
+## "?" Belohnung abholen, "!" neue Aufgabe, leer wenn Tilda nichts Neues hat.
+func side_mark() -> String:
+	for i in Quests.SIDE.size():
+		if side[i] == Quests.SIDE[i].goal:
+			return "?"
+	return "!" if -1 in side else ""
+
+
+## Erst abrechnen, dann die nächste Aufgabe vergeben.
+func _talk_tilda(player: Player) -> void:
+	for i in Quests.SIDE.size():
+		var quest: Dictionary = Quests.SIDE[i]
+		if side[i] != quest.goal:
+			continue
+		var next := side.duplicate()
+		next[i] = quest.goal + 1
+		side = next
+		for other: Player in players.get_children():
+			other.gold += quest.gold
+			other.gain_xp(quest.xp)
+			if quest.item >= 0:
+				var item := Items.random_of(quest.item)
+				if not other.add_item(item):
+					spawn_entity({"kind": "loot", "pos": TILDA + Vector3(1.2, 0, 0), "item": item,
+							"owner": other.peer_id})
+		announce.rpc("%s abgeschlossen: %d Gold und %d EXP." % [quest.name, quest.gold, quest.xp])
+		say.rpc_id(player.peer_id, "Tilda", "Gute Arbeit! Hier ist dein Lohn.")
+		_save_world()
+		return
+	var free := side.find(-1)
+	if free >= 0:
+		var next := side.duplicate()
+		next[free] = 0
+		side = next
+		if Quests.SIDE[free].kind == "chest":
+			_advance_side(free, _opened_chests())
+		announce.rpc("Neue Quest: %s" % Quests.SIDE[free].name)
+		say.rpc_id(player.peer_id, "Tilda", Quests.SIDE[free].text)
+		_save_world()
+		return
+	say.rpc_id(player.peer_id, "Tilda", "Du weißt, was zu tun ist. Schau ins Questbuch (J).")
 
 func zone_name(pos: Vector3) -> String:
 	if pos.distance_to(FIRE) < 14.0:
@@ -454,6 +547,10 @@ func interaction_for(player: Player) -> String:
 			return "revive"
 	if player.position.distance_to(MIRA) < 2.6:
 		return "talk"
+	if player.position.distance_to(TILDA) < 2.4:
+		return "tilda"
+	if player.position.distance_to(TRADER) < 2.4:
+		return "trade"
 	if _closed_chest_near(player.position) >= 0:
 		return "chest"
 	if stage == Stage.GATE and player.position.distance_to(GATE) < 3.5:
@@ -475,6 +572,8 @@ func request_interact() -> void:
 					announce.rpc("%s hilft %s auf." % [player.display_name, other.display_name])
 		"talk":
 			_talk(player)
+		"tilda":
+			_talk_tilda(player)
 		"chest":
 			_open_chest(_closed_chest_near(player.position))
 		"gate":
@@ -518,7 +617,7 @@ func _shard_count() -> int:
 
 
 func _save_world() -> void:
-	SaveGame.write("world", {"stage": stage, "shards": shard_mask, "chests": chest_mask})
+	SaveGame.write("world", {"stage": stage, "shards": shard_mask, "chests": chest_mask, "side": Array(side)})
 
 
 func _apply_state() -> void:
@@ -529,6 +628,7 @@ func _apply_state() -> void:
 	for i in _chest_lids.size():
 		_chest_lids[i].rotation.x = -1.9 if chest_mask & (1 << i) else 0.0
 	_quest_mark.visible = stage == Stage.TALK
+	_side_mark.text = side_mark()
 	var open := stage >= Stage.BOSS
 	_gate.visible = not open
 	_gate.collision_layer = 0 if open else 1
@@ -694,7 +794,7 @@ func _build_village() -> void:
 	_fire_light.position = FIRE + Vector3.UP * 1.5
 	$Scenery.add_child(_fire_light)
 	_collider(_cylinder_shape(0.5), FIRE)
-	for house: Array in [[Vector3(-7, 0, 24), 0.0], [Vector3(7.5, 0, 25), 0.0], [Vector3(-8, 0, 16), -PI / 2.0]]:
+	for house: Array in [[Vector3(-7, 0, 24), 0.0], [Vector3(10.5, 0, 28), 0.0], [Vector3(-8, 0, 16), -PI / 2.0]]:
 		var node := Node3D.new()
 		node.position = house[0]
 		node.rotation.y = house[1]
@@ -702,6 +802,8 @@ func _build_village() -> void:
 		_build_house(node, wood)
 		_collider(_box_shape(Vector3(4, 4, 3.2)), node.position, house[1])
 	_build_mira(wood)
+	_build_tilda()
+	_build_trader()
 
 
 ## Fachwerkhaus mit violettem Schieferdach, Tür zur -Z-Seite.
@@ -738,7 +840,7 @@ func _build_house(node: Node3D, wood: Color) -> void:
 func _build_decoration(rng: RandomNumberGenerator) -> void:
 	_build_lanterns()
 	_build_shrine()
-	_build_stall(Vector3(-8.5, 0, 10.5))
+	_build_stall(STALL)
 	_build_arch()
 	for spot: Vector3 in [Vector3(-4.6, 0, 26), Vector3(4.6, 0, 14.5), Vector3(-4.5, 0, -16.5), Vector3(4.5, 0, -16.5)]:
 		_banner(spot)
@@ -916,6 +1018,50 @@ func _build_mira(wood: Color) -> void:
 	body.place(mira)
 	Vox.new(0.1, 1.5).box(Vector3(0.45, 1.8, -0.1), Vector3(0.3, 0.3, 0.3), Color(0.5, 0.9, 1.0)).place(mira)
 	_collider(_cylinder_shape(0.4), MIRA)
+
+
+func _build_tilda() -> void:
+	var tilda := _npc(TILDA, -PI / 2.0, Color(0.28, 0.33, 0.5), Color(0.55, 0.25, 0.12))
+	var gear := Vox.new(0.1)
+	gear.box(Vector3(0, 1.58, 0), Vector3(0.7, 0.2, 0.7), Color(0.65, 0.68, 0.74))
+	gear.box(Vector3(0.45, 1.0, -0.1), Vector3(0.1, 2.0, 0.1), WOOD)
+	gear.box(Vector3(0.45, 2.1, -0.1), Vector3(0.2, 0.3, 0.1), Color(0.8, 0.83, 0.9))
+	gear.place(tilda)
+	_side_mark = Label3D.new()
+	_side_mark.modulate = Color(1, 0.82, 0.2)
+	_side_mark.font_size = 160
+	_side_mark.outline_size = 32
+	_side_mark.pixel_size = 0.007
+	_side_mark.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_side_mark.position.y = 2.7
+	tilda.add_child(_side_mark)
+
+
+func _build_trader() -> void:
+	var borin := _npc(TRADER, PI / 2.0, Color(0.45, 0.3, 0.2), Color(0.25, 0.16, 0.1))
+	var extra := Vox.new(0.1)
+	extra.box(Vector3(0, 1.07, -0.3), Vector3(0.5, 0.3, 0.1), Color(0.25, 0.16, 0.1))
+	extra.box(Vector3(0, 0.65, -0.22), Vector3(0.4, 0.6, 0.1), Color(0.8, 0.72, 0.55))
+	extra.place(borin)
+
+
+func _npc(pos: Vector3, yaw: float, cloth: Color, hair: Color) -> Node3D:
+	var node := Node3D.new()
+	node.position = pos
+	node.rotation.y = yaw
+	$Scenery.add_child(node)
+	var skin := Color(0.92, 0.73, 0.57)
+	var body := Vox.new(0.1)
+	for x: float in [-0.15, 0.15]:
+		body.box(Vector3(x, 0.2, 0), Vector3(0.2, 0.4, 0.2), cloth.darkened(0.45))
+	body.box(Vector3(0, 0.7, 0), Vector3(0.6, 0.6, 0.4), cloth)
+	body.box(Vector3(0, 1.25, 0), Vector3(0.6, 0.5, 0.6), skin)
+	body.box(Vector3(0, 1.5, 0.05), Vector3(0.6, 0.1, 0.5), hair)
+	for x: float in [-0.15, 0.15]:
+		body.box(Vector3(x, 1.25, -0.25), Vector3(0.1, 0.1, 0.1), Color(0.12, 0.1, 0.12))
+	body.place(node)
+	_collider(_cylinder_shape(0.4), pos)
+	return node
 
 
 func _build_ruin() -> void:
